@@ -66,7 +66,7 @@ Dialog {
         portable = isPortable
         tpmAvailable = encryptionBackend.tpmAvailable()
         // Opening the dialog only proposes a method. Apply commits it.
-        enabledBox.checked = true
+        enabledBox.checked = mode !== "off"
         tpm.checked = tpmAvailable && (mode === "tpm" || (mode === "off" && !portable))
         password.checked = !tpm.checked
         replacing = mode === "password"
