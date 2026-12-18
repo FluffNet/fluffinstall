@@ -1,5 +1,7 @@
 //! Performs the installation and reports each visible stage to the interface.
 
+pub mod encryption;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -1457,6 +1459,7 @@ pub fn install(
     target_disk: &str,
     hostname: &str,
     install_updates: bool,
+    encryption: encryption::Request,
     cancel_requested: &AtomicBool,
     mut callback: impl FnMut(Progress),
 ) -> Result<(), String> {
@@ -1524,6 +1527,7 @@ pub fn install(
     }
 
     preinstallation_operation!(validate_target(target_disk));
+    let mut volume = preinstallation_operation!(encryption.prepare());
     preinstallation_operation!(validate_fluffsetup_session_files());
     if install_updates {
         preinstallation_operation!(validate_system_update_files());
@@ -1595,11 +1599,19 @@ pub fn install(
     installation_operation!(format_drive("wipefs", &["-a", &root_part]));
     report(&mut callback, 14, 0, 0, "Formatting drive...");
     installation_operation!(format_drive("mkfs.fat", &["-F32", "-n", "EFI", &boot_part]));
+    let root_part = if let Some(volume) = &mut volume {
+        installation_operation!(volume.format_and_open(&root_part, &encryption))
+    } else {
+        root_part
+    };
+    drop(encryption);
     installation_operation!(format_drive(
         "mkfs.btrfs",
         &["-f", "-L", "Fluff Linux", &root_part]
     ));
-    reinforce_root_labels(target_disk, &root_part);
+    if volume.is_none() {
+        reinforce_root_labels(target_disk, &root_part);
+    }
     installation_operation!(format_drive(
         "mount",
         &["-o", "compress=zstd,noatime", &root_part, "/mnt"],
@@ -1618,7 +1630,7 @@ pub fn install(
 
     let mut configuration_progress = ConfigurationProgress {
         completed: 0,
-        total: NON_LOCALE_CONFIGURATION_OPERATIONS + 1,
+        total: NON_LOCALE_CONFIGURATION_OPERATIONS + 1 + usize::from(volume.is_some()),
     };
     configuration_progress.report(&mut callback);
 
@@ -1776,6 +1788,9 @@ pub fn install(
     ));
     config_operation!(ensure_target_plymouth_configuration());
     config_operation!(verify_plymouth_configuration());
+    if let Some(volume) = &volume {
+        config_operation!(volume.configure_boot());
+    }
     config_operation!(run("arch-chroot", &["/mnt", "mkinitcpio", "-P"]));
     config_operation!(run_bootloader(
         "arch-chroot",
@@ -1938,6 +1953,9 @@ pub fn install(
     installation_operation!(run("swapoff", &[swap_file]));
     report(&mut callback, 98, 0, 0, "Finalizing installation...");
     installation_operation!(finalize_target());
+    if let Some(volume) = &mut volume {
+        installation_operation!(volume.close());
+    }
     cancel_with_cleanup_if_requested(cancel_requested, swap_file)?;
     finish_cancellable_installation();
     report(&mut callback, 100, 0, 0, "Installation complete");

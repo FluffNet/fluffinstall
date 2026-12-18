@@ -1,0 +1,104 @@
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import "../qml"
+
+TestCase {
+    id: suite
+    name: "DriveEncryption"
+    width: 920
+    height: 600
+    visible: true
+    when: windowShown
+
+    QtObject {
+        id: mock
+        property bool available: true
+        function tpmAvailable() { return available }
+        function newRecoveryKey() { return "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF" }
+    }
+
+    EncryptionDialog {
+        id: dialog
+        encryptionBackend: mock
+    }
+
+    function control(label) {
+        return findChild(dialog.contentItem, label)
+    }
+
+    function cleanup() {
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        dialog.clearSettings()
+        mock.available = true
+    }
+
+    function test_cancelKeepsOff() {
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("saved").click()
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.mode, "off")
+        compare(dialog.key, "")
+        compare(control("recovery").text, "")
+    }
+
+    function test_disable() {
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("saved").click()
+        control("apply").click()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.mode, "tpm")
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        control("apply").click()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.statusText, "Off")
+        compare(dialog.key, "")
+    }
+
+    function test_defaults_data() {
+        return [
+            { tag: "internal", portable: false, available: true, tpm: true },
+            { tag: "portable", portable: true, available: true, tpm: false },
+            { tag: "no TPM", portable: false, available: false, tpm: false }
+        ]
+    }
+
+    function test_defaults(data) {
+        mock.available = data.available
+        dialog.configure(data.portable)
+        tryCompare(dialog, "opened", true)
+        compare(dialog.statusText, "Off")
+        compare(control("enable").checked, true)
+        compare(control("tpm").checked, data.tpm)
+        compare(control("password").checked, !data.tpm)
+        compare(control("apply").enabled, false)
+        if (data.tpm) {
+            compare(control("recovery").text, mock.newRecoveryKey())
+            control("saved").click()
+        } else {
+            control("first").text = "an example password"
+            control("second").text = "something different"
+            compare(control("apply").enabled, false)
+            control("second").text = control("first").text
+        }
+        verify(control("apply").enabled)
+        verify(dialog.height <= height)
+        control("apply").click()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.mode, data.tpm ? "tpm" : "password")
+        compare(dialog.statusText, data.tpm ? "On (TPM)" : "On (Password)")
+        compare(dialog.key, data.tpm ? mock.newRecoveryKey() : "an example password")
+        dialog.configure(data.portable)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.mode, data.tpm ? "tpm" : "password")
+    }
+}

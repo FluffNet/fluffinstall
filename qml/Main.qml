@@ -185,6 +185,12 @@ ApplicationWindow {
 
     InstallerBackend { id: backend }
 
+    EncryptionDialog {
+        id: encryption
+        encryptionBackend: backend
+        scale: designSurface.scale
+    }
+
     Component.onCompleted: {
         generatedHostname = backend.generateHostname()
         refreshDrives()
@@ -211,10 +217,11 @@ ApplicationWindow {
             const rows = data.split("\n")
             for (let row of rows) {
                 const fields = row.split("\t")
-                if (fields.length !== 9)
+                if (fields.length !== 10)
                     continue
                 parsed.push({
                     device: fields[0],
+                    portable: fields[9] === "1",
                     model: fields[1],
                     serial: fields[2],
                     size: fields[3],
@@ -380,6 +387,8 @@ ApplicationWindow {
 
     function showPage(nextPage) {
         designSurface.forceActiveFocus(Qt.OtherFocusReason)
+        if (nextPage === 1)
+            encryption.clearSettings()
         page = nextPage
     }
 
@@ -549,7 +558,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: 22
                 anchors.bottomMargin: 16
-                text: "fluffinstall 1.5"
+                text: "fluffinstall 2.0"
                 color: "#202020"
                 font.pixelSize: 11
             }
@@ -1054,24 +1063,40 @@ ApplicationWindow {
                         InstallerButton {
                             id: encryptionOption
                             anchors.fill: parent
-                            text: "Drive encryption"
+                            text: "Drive encryption: " + encryption.statusText
                             implicitHeight: 38
                             font.pixelSize: 14
-                            icon.name: "object-locked"
-                            icon.width: 18
-                            icon.height: 18
-                            enabled: false
+                            Accessible.name: text
+                            contentItem: Row {
+                                spacing: 5
+                                Kirigami.Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 18
+                                    height: 18
+                                    source: encryption.mode === "off" ? "object-unlocked" : "object-locked"
+                                    color: "#202020"
+                                }
+                                Text {
+                                    text: "Drive encryption:"
+                                    font: encryptionOption.font
+                                    color: "#202020"
+                                }
+                                Text {
+                                    text: encryption.mode === "off" ? "Off" : "On"
+                                    font.pixelSize: encryptionOption.font.pixelSize
+                                    font.bold: true
+                                    color: encryption.mode === "off" ? "#931b1b" : "#07572e"
+                                }
+                                Text {
+                                    visible: encryption.mode !== "off"
+                                    text: encryption.mode === "tpm" ? "(TPM)" : "(Password)"
+                                    font: encryptionOption.font
+                                    color: "#202020"
+                                }
+                            }
+                            enabled: window.selectedDrive >= 0
+                            onClicked: encryption.configure(window.drives[window.selectedDrive].portable)
                         }
-
-                        MouseArea {
-                            id: encryptionOptionHover
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.NoButton
-                        }
-
-                        ToolTip.visible: encryptionOptionHover.containsMouse
-                        ToolTip.text: "Drive encryption will be available in a future version of FluffInstall."
                     }
                 }
 
@@ -1184,8 +1209,11 @@ ApplicationWindow {
                                 backend.startInstallation(
                                     "/dev/" + drives[selectedDrive].device,
                                     generatedHostname,
-                                    window.installUpdatesRequested
+                                    window.installUpdatesRequested,
+                                    encryption.mode,
+                                    encryption.key
                                 )
+                                encryption.clearSettings()
                             }
                         }
 

@@ -19,6 +19,7 @@ struct Drive {
     size: String,
     size_bytes: u64,
     eligible: bool,
+    portable: bool,
     icon_type: String,
     media_type: String,
     partitions: String,
@@ -70,12 +71,22 @@ pub mod qobject {
         fn take_activation_request(&self) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "tpmAvailable"]
+        fn tpm_available(&self) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "newRecoveryKey"]
+        fn new_recovery_key(&self) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "startInstallation"]
         fn start_installation(
             self: Pin<&mut InstallerBackend>,
             target_disk: &QString,
             hostname: &QString,
             install_updates: bool,
+            encryption_mode: &QString,
+            unlock_key: &QString,
         );
 
         #[qinvokable]
@@ -149,11 +160,21 @@ impl qobject::InstallerBackend {
         single_instance::take_activation_request()
     }
 
+    pub fn tpm_available(&self) -> bool {
+        installer::encryption::tpm_available()
+    }
+
+    pub fn new_recovery_key(&self) -> QString {
+        QString::from(&installer::encryption::recovery_key().unwrap_or_default())
+    }
+
     pub fn start_installation(
         mut self: Pin<&mut Self>,
         target_disk: &QString,
         hostname: &QString,
         install_updates: bool,
+        encryption_mode: &QString,
+        unlock_key: &QString,
     ) {
         if *self.installing() || *self.finished() {
             return;
@@ -161,6 +182,10 @@ impl qobject::InstallerBackend {
 
         let target_disk = target_disk.to_string();
         let hostname = hostname.to_string();
+        let encryption = installer::encryption::Request::new(
+            encryption_mode.to_string(),
+            unlock_key.to_string(),
+        );
         self.cancel_requested.store(false, Ordering::Relaxed);
         self.as_mut().set_installing(true);
         self.as_mut().set_cancelling(false);
@@ -184,6 +209,7 @@ impl qobject::InstallerBackend {
                 &target_disk,
                 &hostname,
                 install_updates,
+                encryption,
                 cancel_requested.as_ref(),
                 |progress| {
                     let _ = qt_thread.queue(move |mut backend| {
@@ -461,6 +487,7 @@ fn discover_drives_data() -> String {
                 },
                 size: human_size(size_bytes),
                 size_bytes,
+                portable: removable || transport == "usb" || icon_type == "sd",
                 eligible: size_bytes >= 20 * 1024 * 1024 * 1024,
                 icon_type: icon_type.to_string(),
                 media_type: media_type.to_string(),
@@ -472,7 +499,7 @@ fn discover_drives_data() -> String {
         .into_iter()
         .map(|drive| {
             format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 drive.device,
                 drive.model.replace('\t', " ").replace('\n', " "),
                 drive.serial.replace('\t', " ").replace('\n', " "),
@@ -481,7 +508,8 @@ fn discover_drives_data() -> String {
                 if drive.eligible { "1" } else { "0" },
                 drive.icon_type,
                 drive.media_type,
-                drive.partitions.replace('\t', " ").replace('\n', " ")
+                drive.partitions.replace('\t', " ").replace('\n', " "),
+                u8::from(drive.portable)
             )
         })
         .collect::<Vec<_>>()

@@ -47,6 +47,17 @@ Completed stages are marked clearly, while the active stage displays animated pr
 
 If installation fails, FluffInstall reports the error in technical form. Error messages identify the failed operation and may include the relevant device, mount point, command, or pacman error. This keeps the interface straightforward while preserving the information needed for troubleshooting.
 
+## Drive encryption
+
+Select **Drive encryption** on the confirmation page to opt in. LUKS2 protects the Btrfs root, including the swap subvolume. The EFI partition mounted at /boot remains unencrypted.
+
+- Internal drives default to automatic unlock when TPM 2.0 is available. Save the 128-bit recovery key exactly as displayed, including the dashes. Anyone with the key can unlock the drive. Keep it separate from the computer.
+- USB drives, removable media and SD cards default to password unlock. Choose a long, unique passphrase you can enter on the boot keyboard. Password mode has no recovery key.
+
+The installer enrolls a separate TPM key with systemd-cryptenroll, bound to PCR 7. Changes to Secure Boot policy may require the recovery key. PCR 7 alone does not authenticate GRUB configuration, kernel arguments or the initramfs. Prefer a password if the computer itself might be stolen. TPM enrollment failure stops the installation.
+
+The target uses mkinitcpio's systemd and sd-encrypt hooks. The latter embeds the x-initrd.attach entry from /etc/crypttab into the boot image. The entry identifies the outer LUKS UUID, while fstab identifies the filesystem inside it.
+
 ## FluffSetup and first boot
 
 User creation and other first boot configuration are handled separately by [FluffSetup](https://github.com/FluffNet/fluffsetup).
