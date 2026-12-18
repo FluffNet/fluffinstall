@@ -130,7 +130,12 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM chip, then you will need your recovery key."
+                text: "The TPM chip on this computer unlocks this drive automatically during boot."
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "If you move the drive to another computer or reset the TPM chip, you\u00a0will\u00a0need\u00a0your\u00a0recovery\u00a0key."
             }
             Label {
                 Layout.fillWidth: true
