@@ -39,6 +39,27 @@ TestCase {
         mock.available = true
     }
 
+    function test_passwordRules() {
+        dialog.configure(true)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        const first = control("first")
+        const second = control("second")
+        const apply = control("apply")
+        for (const value of ["", "x".repeat(513), "é", "שלום", "🔑", "a\nb", "a\0b"]) {
+            first.text = second.text = value
+            verify(!apply.enabled)
+        }
+        for (const value of ["a", " ", "x".repeat(512), " !Ab3~ "]) {
+            first.text = value
+            verify(!apply.enabled)
+            second.text = value
+            verify(apply.enabled)
+        }
+        apply.click()
+        compare(dialog.key, " !Ab3~ ")
+    }
+
     function test_passwordPreview() {
         dialog.configure(true)
         tryCompare(dialog, "opened", true)

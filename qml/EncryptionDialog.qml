@@ -194,10 +194,13 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Use 12-128 English letters, numbers, spaces or symbols.\nWithout this password, you cannot recover your files."
+                text: "Choose a strong password you can type at startup.\nWithout this password, you cannot recover your files."
             }
             PasswordEntry {
                 id: first
+                readonly property string problem: /[^ -~]/.test(text)
+                    ? "Use A-Z, a-z, numbers, spaces or standard keyboard symbols."
+                    : length > 512 ? "Use up to 512 characters." : ""
                 objectName: "first"
                 Layout.fillWidth: true
                 placeholderText: dialog.replacing ? "Enter a new password or cancel to keep the current one" : "Password"
@@ -213,8 +216,7 @@ Dialog {
             Label {
                 visible: text.length > 0
                 color: "#bd2424"
-                text: first.length > 128 ? "Use at most 128 characters."
-                    : first.length && !/^[ -~]+$/.test(first.text) ? "Use printable ASCII characters."
+                text: first.problem ? first.problem
                     : second.length && first.text !== second.text ? "Passwords do not match." : ""
             }
         }
@@ -235,8 +237,8 @@ Dialog {
                 icon.name: "dialog-ok-apply"
                 enabled: !enabledBox.checked ? dialog.mode !== "off" : (tpm.checked
                     ? dialog.tpmAvailable && saved.checked && recovery.length === 39
-                    : password.checked && /^[ -~]{12,128}$/.test(first.text)
-                      && first.text.trim().length > 0 && first.text === second.text)
+                    : password.checked && first.length > 0 && !first.problem
+                      && first.text === second.text)
                 onClicked: {
                     dialog.mode = !enabledBox.checked ? "off" : tpm.checked ? "tpm" : "password"
                     dialog.key = !enabledBox.checked ? "" : tpm.checked ? recovery.text : first.text

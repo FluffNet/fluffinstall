@@ -38,6 +38,11 @@ impl Drop for Request {
     }
 }
 
+// Match cryptsetup's interactive prompt even though --key-file=- accepts more.
+fn valid_password(key: &[u8]) -> bool {
+    (1..=512).contains(&key.len()) && key.iter().all(|b| matches!(b, b' '..=b'~'))
+}
+
 impl Request {
     pub fn new(mode: String, key: String) -> Self {
         Self {
@@ -49,13 +54,7 @@ impl Request {
     pub fn prepare(&self) -> Result<Option<Volume>, String> {
         let tpm = match self.mode.as_str() {
             "off" if self.key.is_empty() => return Ok(None),
-            "password"
-                if (12..=128).contains(&self.key.len())
-                    && self.key.iter().all(|b| b.is_ascii_graphic() || *b == b' ')
-                    && self.key.iter().any(u8::is_ascii_graphic) =>
-            {
-                false
-            }
+            "password" if valid_password(&self.key) => false,
             "tpm"
                 if self.key.len() == 39
                     && self
@@ -255,8 +254,32 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        for mode in ["", "password", "tpm", "off"] {
+        assert!(
+            Request::new("password".into(), String::new())
+                .prepare()
+                .is_err()
+        );
+        for mode in ["", "tpm", "off"] {
             assert!(Request::new(mode.into(), "short".into()).prepare().is_err());
+        }
+    }
+
+    #[test]
+    fn password_uses_interactive_byte_limit() {
+        for value in ["x", " ", " !Ab3~ ", &"a".repeat(512)] {
+            assert!(valid_password(value.as_bytes()));
+        }
+        for value in [
+            "",
+            "a\0b",
+            "a\nb",
+            "a\rb",
+            "é",
+            "שלום",
+            "🔑",
+            &"a".repeat(513),
+        ] {
+            assert!(!valid_password(value.as_bytes()));
         }
     }
 
