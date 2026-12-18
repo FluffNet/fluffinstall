@@ -62,6 +62,39 @@ Dialog {
         }
     }
 
+    component PasswordEntry: Entry {
+        id: field
+        rightPadding: eye.width + 6
+        echoMode: eye.checked ? TextInput.Normal : TextInput.Password
+        onVisibleChanged: if (!visible) eye.checked = false
+        onTextChanged: if (!length) eye.checked = false
+
+        ToolButton {
+            id: eye
+            objectName: field.objectName + "Eye"
+            anchors.right: parent.right
+            anchors.rightMargin: 2
+            anchors.verticalCenter: parent.verticalCenter
+            width: 32
+            height: 32
+            focusPolicy: Qt.TabFocus
+            checkable: true
+            hoverEnabled: true
+            icon.name: checked ? "view-visible-off" : "view-visible"
+            icon.width: 22
+            icon.height: 22
+            icon.color: "#334155"
+            Accessible.name: checked ? "Hide password" : "Show password"
+            ToolTip.visible: hovered
+            ToolTip.text: Accessible.name
+            background: Rectangle {
+                radius: 3
+                color: eye.hovered ? "#e6edf5" : "transparent"
+                border.color: eye.activeFocus ? "#820101" : "transparent"
+            }
+        }
+    }
+
     function configure(isPortable) {
         portable = isPortable
         tpmAvailable = encryptionBackend.tpmAvailable()
@@ -163,27 +196,19 @@ Dialog {
                 wrapMode: Text.WordWrap
                 text: "Use 12-128 English letters, numbers, spaces or symbols.\nWithout this password, you cannot recover your files."
             }
-            Entry {
+            PasswordEntry {
                 id: first
                 objectName: "first"
                 Layout.fillWidth: true
                 placeholderText: dialog.replacing ? "Enter a new password or cancel to keep the current one" : "Password"
-                echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
                 onAccepted: second.forceActiveFocus()
             }
-            Entry {
+            PasswordEntry {
                 id: second
                 objectName: "second"
                 Layout.fillWidth: true
                 placeholderText: "Confirm password"
-                echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
                 onAccepted: if (apply.enabled) apply.click()
-            }
-            CheckBox {
-                id: showPassword
-                objectName: "showPassword"
-                text: "Show password"
-                onVisibleChanged: if (!visible) checked = false
             }
             Label {
                 visible: text.length > 0

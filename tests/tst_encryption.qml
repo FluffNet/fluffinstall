@@ -43,23 +43,31 @@ TestCase {
         dialog.configure(true)
         tryCompare(dialog, "opened", true)
         control("enable").click()
-        const preview = control("showPassword")
+        const preview = control("firstEye")
+        const confirmPreview = control("secondEye")
         const fields = [control("first"), control("second")]
         for (const field of fields) {
             compare(field.echoMode, TextInput.Password)
             field.text = "example password"
         }
-        preview.click()
-        for (const field of fields)
-            compare(field.displayText, "example password")
-        preview.click()
+        waitForRendering(preview)
+        mouseClick(preview)
+        compare(fields[0].displayText, "example password")
+        compare(fields[1].echoMode, TextInput.Password)
+        mouseClick(confirmPreview)
+        mouseClick(preview)
+        compare(fields[0].echoMode, TextInput.Password)
+        compare(fields[1].displayText, "example password")
+        mouseClick(confirmPreview)
         for (const field of fields) {
             compare(field.echoMode, TextInput.Password)
             compare(field.text, "example password")
         }
         verify(control("apply").enabled)
         preview.click()
+        confirmPreview.click()
         control("tpm").click()
+        verify(!confirmPreview.checked)
         verify(!preview.visible && !preview.checked)
         control("password").click()
         preview.click()
