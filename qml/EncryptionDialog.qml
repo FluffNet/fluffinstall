@@ -99,7 +99,7 @@ Dialog {
         CheckBox {
             id: enabledBox
             objectName: "enable"
-            text: "Enable Drive encryption (LUKS2)"
+            text: "Enable Drive encryption (LUKS)"
             font.bold: true
             onToggled: dialog.prepareRecovery()
         }
@@ -107,7 +107,7 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             visible: enabledBox.checked
-            text: "LUKS2 encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
+            text: "LUKS encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
         }
         RadioButton {
             id: tpm
