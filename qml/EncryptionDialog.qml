@@ -121,7 +121,7 @@ Dialog {
             id: password
             objectName: "password"
             visible: enabledBox.checked
-            text: "Enter a password at startup"
+            text: "Enter a password to unlock"
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -130,7 +130,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM chip, you'll need your recovery key."
+                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM chip, then you will need your recovery key."
             }
             Label {
                 Layout.fillWidth: true
@@ -151,7 +151,7 @@ Dialog {
             CheckBox {
                 id: saved
                 objectName: "saved"
-                text: "I saved my recovery key"
+                text: "I saved the recovery key"
             }
         }
         ColumnLayout {
