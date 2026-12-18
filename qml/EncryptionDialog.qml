@@ -106,25 +106,27 @@ Dialog {
         Label {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: enabledBox.checked ? "LUKS2 encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
-                : "Your system and files will be installed without encryption."
+            visible: enabledBox.checked
+            text: "LUKS2 encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
         }
         RadioButton {
             id: tpm
             objectName: "tpm"
-            enabled: enabledBox.checked && dialog.tpmAvailable
+            visible: enabledBox.checked
+            enabled: dialog.tpmAvailable
             text: dialog.tpmAvailable ? "Unlock automatically with TPM 2.0" : "TPM 2.0 unavailable"
             onToggled: dialog.prepareRecovery()
         }
         RadioButton {
             id: password
             objectName: "password"
-            enabled: enabledBox.checked
+            visible: enabledBox.checked
             text: "Enter a password at startup"
         }
         Label {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
+            visible: enabledBox.checked
             text: "A password lets you unlock a portable drive on other computers."
         }
         ColumnLayout {
