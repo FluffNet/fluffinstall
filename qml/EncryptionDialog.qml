@@ -168,7 +168,7 @@ Dialog {
                 objectName: "first"
                 Layout.fillWidth: true
                 placeholderText: dialog.replacing ? "Enter a new password or cancel to keep the current one" : "Password"
-                echoMode: TextInput.Password
+                echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
                 onAccepted: second.forceActiveFocus()
             }
             Entry {
@@ -176,8 +176,14 @@ Dialog {
                 objectName: "second"
                 Layout.fillWidth: true
                 placeholderText: "Confirm password"
-                echoMode: TextInput.Password
+                echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
                 onAccepted: if (apply.enabled) apply.click()
+            }
+            CheckBox {
+                id: showPassword
+                objectName: "showPassword"
+                text: "Show password"
+                onVisibleChanged: if (!visible) checked = false
             }
             Label {
                 visible: text.length > 0

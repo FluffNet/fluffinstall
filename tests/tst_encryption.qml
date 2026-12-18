@@ -39,6 +39,41 @@ TestCase {
         mock.available = true
     }
 
+    function test_passwordPreview() {
+        dialog.configure(true)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        const preview = control("showPassword")
+        const fields = [control("first"), control("second")]
+        for (const field of fields) {
+            compare(field.echoMode, TextInput.Password)
+            field.text = "example password"
+        }
+        preview.click()
+        for (const field of fields)
+            compare(field.displayText, "example password")
+        preview.click()
+        for (const field of fields) {
+            compare(field.echoMode, TextInput.Password)
+            compare(field.text, "example password")
+        }
+        verify(control("apply").enabled)
+        preview.click()
+        control("tpm").click()
+        verify(!preview.visible && !preview.checked)
+        control("password").click()
+        preview.click()
+        control("enable").click()
+        verify(!preview.checked)
+        control("enable").click()
+        preview.click()
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        verify(!preview.checked)
+        for (const field of fields)
+            compare(field.text, "")
+    }
+
     function test_recoveryKeySelection() {
         dialog.configure(false)
         tryCompare(dialog, "opened", true)
