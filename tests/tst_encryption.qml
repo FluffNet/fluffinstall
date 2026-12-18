@@ -34,6 +34,22 @@ TestCase {
         mock.available = true
     }
 
+    function test_recoveryKeySelection() {
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        const field = control("recovery")
+        tryVerify(() => field.visible && field.width > 100)
+        waitForRendering(field)
+        mouseDrag(field, 2, field.height / 2, field.width - 4, 0)
+        compare(field.selectedText, mock.newRecoveryKey())
+        keyClick(Qt.Key_Backspace)
+        compare(field.text, mock.newRecoveryKey())
+        field.deselect()
+        keySequence(StandardKey.SelectAll)
+        compare(field.selectedText, mock.newRecoveryKey())
+    }
+
     function test_cancelKeepsOff() {
         dialog.configure(false)
         tryCompare(dialog, "opened", true)

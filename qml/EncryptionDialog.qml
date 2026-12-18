@@ -107,7 +107,7 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             visible: enabledBox.checked
-            text: "LUKS encrypts your system, files and swap."
+            text: "LUKS will encrypt system and user files on this drive."
         }
         RadioButton {
             id: tpm
@@ -130,12 +130,12 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM, you'll need your recovery key."
+                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM chip, you'll need your recovery key."
             }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Copy or photograph the key, including the dashes. Keep it somewhere safe, separate from this drive. If you copy it, clear your clipboard history."
+                text: "Copy or take a picture of the key, dashes included. Keep it somewhere safe, separate from this drive."
             }
             Entry {
                 id: recovery
@@ -148,26 +148,10 @@ Dialog {
                 horizontalAlignment: TextInput.AlignHCenter
                 placeholderText: "Could not generate a recovery key"
             }
-            RowLayout {
-                CheckBox {
-                    id: saved
-                    objectName: "saved"
-                    text: "I saved my recovery key"
-                }
-                Item { Layout.fillWidth: true }
-                InstallerButton {
-                    horizontalPadding: 14
-                    implicitHeight: 36
-                    text: "Copy key"
-                    icon.name: "edit-copy"
-                    enabled: recovery.length > 0
-                    onClicked: {
-                        recovery.selectAll()
-                        recovery.copy()
-                    }
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Clipboard history may keep a copy."
-                }
+            CheckBox {
+                id: saved
+                objectName: "saved"
+                text: "I saved my recovery key"
             }
         }
         ColumnLayout {
