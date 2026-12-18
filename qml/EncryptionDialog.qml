@@ -123,12 +123,6 @@ Dialog {
             visible: enabledBox.checked
             text: "Enter a password at startup"
         }
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            visible: enabledBox.checked
-            text: "A password lets you unlock a portable drive on other computers."
-        }
         ColumnLayout {
             Layout.fillWidth: true
             visible: enabledBox.checked && tpm.checked
