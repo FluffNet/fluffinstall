@@ -15,7 +15,7 @@ Dialog {
 
     title: "Drive encryption"
     anchors.centerIn: parent
-    width: 560
+    width: enabledBox.checked ? 680 : 560
     padding: 20
     modal: true
     focus: true
@@ -130,12 +130,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "The TPM chip on this computer unlocks this drive automatically during boot."
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: "If you move the drive to another computer or reset the TPM chip, you\u00a0will\u00a0need\u00a0your\u00a0recovery\u00a0key."
+                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM chip, then you will need your recovery key."
             }
             Label {
                 Layout.fillWidth: true
@@ -165,7 +160,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Use 12-128 English letters, numbers, spaces or symbols. Without this password, you cannot recover your files."
+                text: "Use 12-128 English letters, numbers, spaces or symbols.\nWithout this password, you cannot recover your files."
             }
             Entry {
                 id: first
