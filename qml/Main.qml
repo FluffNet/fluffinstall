@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
@@ -1069,25 +1070,28 @@ ApplicationWindow {
                             Accessible.name: text
                             contentItem: Row {
                                 spacing: 5
-                                Kirigami.Icon {
+                                ControlsImpl.IconImage {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 18
                                     height: 18
-                                    source: encryption.mode === "off" ? "object-unlocked" : "object-locked"
-                                    color: "#202020"
+                                    name: encryption.mode === "off" ? "object-unlocked" : "object-locked"
+                                    color: "black"
                                 }
                                 Text {
+                                    anchors.verticalCenter: parent.verticalCenter
                                     text: "Drive encryption:"
                                     font: encryptionOption.font
                                     color: "#202020"
                                 }
                                 Text {
+                                    anchors.verticalCenter: parent.verticalCenter
                                     text: encryption.mode === "off" ? "Off" : "On"
                                     font.pixelSize: encryptionOption.font.pixelSize
                                     font.bold: true
                                     color: encryption.mode === "off" ? "#931b1b" : "#07572e"
                                 }
                                 Text {
+                                    anchors.verticalCenter: parent.verticalCenter
                                     visible: encryption.mode !== "off"
                                     text: encryption.mode === "tpm" ? "(TPM)" : "(Password)"
                                     font: encryptionOption.font
