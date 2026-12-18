@@ -107,7 +107,7 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             visible: enabledBox.checked
-            text: "LUKS encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
+            text: "LUKS encrypts your system, files and swap."
         }
         RadioButton {
             id: tpm
@@ -130,12 +130,12 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "TPM unlocks this drive on this computer. It cannot prevent changes to the boot files."
+                text: "The TPM chip on this computer unlocks this drive automatically during boot. If you move the drive to another computer or reset the TPM, you'll need your recovery key."
             }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Save this recovery key separately in case your hardware changes. Photograph it or copy it with the dashes, then clear clipboard history."
+                text: "Copy or photograph the key, including the dashes. Keep it somewhere safe, separate from this drive. If you copy it, clear your clipboard history."
             }
             Entry {
                 id: recovery
