@@ -135,7 +135,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Copy or take a picture of the key, dashes included. Keep it somewhere safe, separate from this drive."
+                text: "Write down or take a picture of the key, including the dashes.\nKeep the recovery key somewhere safe and private."
             }
             Entry {
                 id: recovery
