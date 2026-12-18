@@ -99,7 +99,7 @@ Dialog {
         CheckBox {
             id: enabledBox
             objectName: "enable"
-            text: "Encrypt this drive with LUKS2"
+            text: "Enable Drive encryption (LUKS2)"
             font.bold: true
             onToggled: dialog.prepareRecovery()
         }
@@ -163,6 +163,7 @@ Dialog {
                     horizontalPadding: 14
                     implicitHeight: 36
                     text: "Copy key"
+                    icon.name: "edit-copy"
                     enabled: recovery.length > 0
                     onClicked: {
                         recovery.selectAll()
@@ -211,13 +212,15 @@ Dialog {
             Item { Layout.fillWidth: true }
             InstallerButton {
                 text: "Cancel"
+                icon.name: "dialog-cancel"
                 onClicked: dialog.reject()
             }
             InstallerButton {
                 id: apply
                 horizontalPadding: 14
                 objectName: "apply"
-                text: enabledBox.checked ? "Apply encryption" : "Turn off encryption"
+                text: "Apply"
+                icon.name: "dialog-ok-apply"
                 enabled: !enabledBox.checked ? dialog.mode !== "off" : (tpm.checked
                     ? dialog.tpmAvailable && saved.checked && recovery.length === 39
                     : password.checked && /^[ -~]{12,128}$/.test(first.text)

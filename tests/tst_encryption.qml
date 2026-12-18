@@ -55,6 +55,9 @@ TestCase {
         dialog.configure(false)
         tryCompare(dialog, "opened", true)
         control("enable").click()
+        compare(dialog.mode, "tpm")
+        compare(dialog.key, mock.newRecoveryKey())
+        compare(control("apply").text, "Apply")
         control("apply").click()
         tryCompare(dialog, "visible", false)
         compare(dialog.statusText, "Off")
@@ -90,6 +93,8 @@ TestCase {
             control("second").text = control("first").text
         }
         verify(control("apply").enabled)
+        compare(dialog.mode, "off")
+        compare(dialog.key, "")
         verify(dialog.height <= height)
         control("apply").click()
         tryCompare(dialog, "visible", false)
