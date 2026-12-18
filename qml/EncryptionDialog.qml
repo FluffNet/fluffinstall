@@ -70,8 +70,6 @@ Dialog {
         tpm.checked = tpmAvailable && (mode === "tpm" || (mode === "off" && !portable))
         password.checked = !tpm.checked
         replacing = mode === "password"
-        recovery.text = mode === "tpm" ? key : ""
-        saved.checked = mode === "tpm"
         open()
         enabledBox.forceActiveFocus()
     }
@@ -81,17 +79,16 @@ Dialog {
         key = ""
     }
 
-    function prepareRecovery() {
-        if (enabledBox.checked && tpm.checked && !recovery.text.length)
-            recovery.text = encryptionBackend.newRecoveryKey()
+    // Keep the applied key unchanged until the user confirms the new one.
+    readonly property bool editingTpm: visible && enabledBox.checked && tpm.checked
+    onEditingTpmChanged: {
+        saved.checked = false
+        recovery.text = editingTpm ? encryptionBackend.newRecoveryKey() : ""
     }
 
-    onOpened: prepareRecovery()
     onClosed: {
         first.clear()
         second.clear()
-        recovery.clear()
-        saved.checked = false
     }
 
     contentItem: ColumnLayout {
@@ -101,7 +98,6 @@ Dialog {
             objectName: "enable"
             text: "Enable Drive encryption (LUKS)"
             font.bold: true
-            onToggled: dialog.prepareRecovery()
         }
         Label {
             Layout.fillWidth: true
@@ -115,7 +111,6 @@ Dialog {
             visible: enabledBox.checked
             enabled: dialog.tpmAvailable
             text: dialog.tpmAvailable ? "Unlock automatically with TPM 2.0" : "TPM 2.0 unavailable"
-            onToggled: dialog.prepareRecovery()
         }
         RadioButton {
             id: password
@@ -136,6 +131,12 @@ Dialog {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: "Write down or take a picture of the key, including the dashes. Keep it safe and private."
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: dialog.mode === "tpm"
+                wrapMode: Text.WordWrap
+                text: "Apply replaces your previous recovery key. Cancel keeps it."
             }
             Entry {
                 id: recovery

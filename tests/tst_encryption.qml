@@ -15,7 +15,12 @@ TestCase {
         id: mock
         property bool available: true
         function tpmAvailable() { return available }
-        function newRecoveryKey() { return "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF" }
+        property int count: 0
+        readonly property string latestKey: "0123-4567-89AB-CDEF-0123-4567-89AB-" + String(count).padStart(4, "0")
+        function newRecoveryKey() {
+            ++count
+            return latestKey
+        }
     }
 
     EncryptionDialog {
@@ -42,12 +47,12 @@ TestCase {
         tryVerify(() => field.visible && field.width > 100)
         waitForRendering(field)
         mouseDrag(field, 2, field.height / 2, field.width - 4, 0)
-        compare(field.selectedText, mock.newRecoveryKey())
+        compare(field.selectedText, mock.latestKey)
         keyClick(Qt.Key_Backspace)
-        compare(field.text, mock.newRecoveryKey())
+        compare(field.text, mock.latestKey)
         field.deselect()
         keySequence(StandardKey.SelectAll)
-        compare(field.selectedText, mock.newRecoveryKey())
+        compare(field.selectedText, mock.latestKey)
     }
 
     function test_cancelKeepsOff() {
@@ -65,6 +70,49 @@ TestCase {
         compare(control("enable").checked, false)
     }
 
+    function test_freshRecoveryKey() {
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        const field = control("recovery")
+        const first = field.text
+        control("saved").click()
+        control("password").click()
+        compare(field.text, "")
+        control("tpm").click()
+        verify(field.text !== first)
+        verify(!control("saved").checked && !control("apply").enabled)
+        const second = field.text
+        control("saved").click()
+        control("enable").click()
+        control("enable").click()
+        verify(field.text !== second)
+        verify(!control("saved").checked && !control("apply").enabled)
+        const applied = field.text
+        control("saved").click()
+        control("apply").click()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.key, applied)
+
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        const proposed = field.text
+        verify(proposed !== applied && proposed.length === 39)
+        verify(!control("saved").checked && !control("apply").enabled)
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.key, applied)
+
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        const replacement = field.text
+        verify(replacement !== proposed && replacement !== applied)
+        control("saved").click()
+        control("apply").click()
+        tryCompare(dialog, "visible", false)
+        compare(dialog.key, replacement)
+    }
+
     function test_disable() {
         dialog.configure(false)
         tryCompare(dialog, "opened", true)
@@ -73,11 +121,12 @@ TestCase {
         control("apply").click()
         tryCompare(dialog, "visible", false)
         compare(dialog.mode, "tpm")
+        const applied = dialog.key
         dialog.configure(false)
         tryCompare(dialog, "opened", true)
         control("enable").click()
         compare(dialog.mode, "tpm")
-        compare(dialog.key, mock.newRecoveryKey())
+        compare(dialog.key, applied)
         compare(control("apply").text, "Apply")
         control("apply").click()
         tryCompare(dialog, "visible", false)
@@ -118,7 +167,7 @@ TestCase {
         compare(control("password").checked, !data.tpm)
         compare(control("apply").enabled, false)
         if (data.tpm) {
-            compare(control("recovery").text, mock.newRecoveryKey())
+            compare(control("recovery").text, mock.latestKey)
             control("saved").click()
         } else {
             control("first").text = "an example password"
@@ -134,7 +183,7 @@ TestCase {
         tryCompare(dialog, "visible", false)
         compare(dialog.mode, data.tpm ? "tpm" : "password")
         compare(dialog.statusText, data.tpm ? "On (TPM)" : "On (Password)")
-        compare(dialog.key, data.tpm ? mock.newRecoveryKey() : "an example password")
+        compare(dialog.key, data.tpm ? mock.latestKey : "an example password")
         dialog.configure(data.portable)
         tryCompare(dialog, "opened", true)
         compare(control("enable").checked, true)
