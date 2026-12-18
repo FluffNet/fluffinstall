@@ -15,11 +15,52 @@ Dialog {
 
     title: "Drive encryption"
     anchors.centerIn: parent
-    width: 540
+    width: 560
     padding: 20
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
+
+    // Keep Fusion controls legible on the installer's light surface even
+    // when Plasma supplies a dark application palette.
+    palette.window: "#f4f7fb"
+    palette.windowText: "#202020"
+    palette.text: "#202020"
+    palette.base: "white"
+    palette.button: "#eeeeee"
+    palette.buttonText: "#202020"
+    palette.highlight: "#820101"
+    palette.highlightedText: "white"
+    palette.placeholderText: "#58677c"
+    palette.disabled.windowText: "#657184"
+    palette.disabled.text: "#657184"
+
+    background: Rectangle {
+        color: "#f4f7fb"
+        border.color: "#cbd5e1"
+        radius: 5
+    }
+
+    header: Label {
+        text: dialog.title
+        color: "#202020"
+        font.pixelSize: 24
+        font.weight: Font.Light
+        leftPadding: dialog.padding
+        topPadding: 16
+    }
+
+    component Entry: TextField {
+        implicitHeight: 36
+        color: "#202020"
+        placeholderTextColor: "#58677c"
+        background: Rectangle {
+            color: "white"
+            radius: 3
+            border.color: parent.activeFocus ? "#820101" : "#a5b1c1"
+            border.width: parent.activeFocus ? 2 : 1
+        }
+    }
 
     function configure(isPortable) {
         portable = isPortable
@@ -65,7 +106,7 @@ Dialog {
         Label {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: enabledBox.checked ? "Protects your system, files and swap. The boot partition stays unencrypted."
+            text: enabledBox.checked ? "LUKS2 encrypts your system, files and swap. The EFI partition containing the boot files stays unencrypted."
                 : "Your system and files will be installed without encryption."
         }
         RadioButton {
@@ -84,7 +125,7 @@ Dialog {
         Label {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: "Choose a password for portable drives so you can unlock them on other computers."
+            text: "A password lets you unlock a portable drive on other computers."
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -93,14 +134,14 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "This computer can unlock the drive without a password. TPM alone cannot protect against changes to the boot files."
+                text: "TPM unlocks this drive on this computer. It cannot prevent changes to the boot files."
             }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Copy or photograph this recovery key, including the dashes. Store it separately. You may need it after hardware changes. Clear clipboard history after copying."
+                text: "Save this recovery key separately in case your hardware changes. Photograph it or copy it with the dashes, then clear clipboard history."
             }
-            TextField {
+            Entry {
                 id: recovery
                 objectName: "recovery"
                 Layout.fillWidth: true
@@ -118,7 +159,9 @@ Dialog {
                     text: "I saved my recovery key"
                 }
                 Item { Layout.fillWidth: true }
-                Button {
+                InstallerButton {
+                    horizontalPadding: 14
+                    implicitHeight: 36
                     text: "Copy key"
                     enabled: recovery.length > 0
                     onClicked: {
@@ -136,9 +179,9 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Use 12-128 English letters, numbers, spaces or symbols. If you forget the password, you cannot recover your files."
+                text: "Use 12-128 English letters, numbers, spaces or symbols. Without this password, you cannot recover your files."
             }
-            TextField {
+            Entry {
                 id: first
                 objectName: "first"
                 Layout.fillWidth: true
@@ -146,7 +189,7 @@ Dialog {
                 echoMode: TextInput.Password
                 onAccepted: second.forceActiveFocus()
             }
-            TextField {
+            Entry {
                 id: second
                 objectName: "second"
                 Layout.fillWidth: true
@@ -166,15 +209,15 @@ Dialog {
             Layout.fillWidth: true
             Layout.topMargin: 8
             Item { Layout.fillWidth: true }
-            Button {
+            InstallerButton {
                 text: "Cancel"
                 onClicked: dialog.reject()
             }
-            Button {
+            InstallerButton {
                 id: apply
+                horizontalPadding: 14
                 objectName: "apply"
                 text: enabledBox.checked ? "Apply encryption" : "Turn off encryption"
-                highlighted: true
                 enabled: !enabledBox.checked ? dialog.mode !== "off" : (tpm.checked
                     ? dialog.tpmAvailable && saved.checked && recovery.length === 39
                     : password.checked && /^[ -~]{12,128}$/.test(first.text)

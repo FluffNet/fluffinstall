@@ -73,6 +73,8 @@ TestCase {
         mock.available = data.available
         dialog.configure(data.portable)
         tryCompare(dialog, "opened", true)
+        compare(dialog.background.color, Qt.rgba(244/255, 247/255, 251/255, 1))
+        compare(control("first").background.color, Qt.rgba(1, 1, 1, 1))
         compare(dialog.statusText, "Off")
         compare(control("enable").checked, true)
         compare(control("tpm").checked, data.tpm)

@@ -8,6 +8,7 @@ fn main() {
             QmlModule::new("org.flufflinux.installer")
                 .qml_file("qml/Main.qml")
                 .qml_file("qml/EncryptionDialog.qml")
+                .qml_file("qml/InstallerButton.qml")
                 .qml_file("qml/DiskIcon.qml"),
         )
         .qrc_resources([
