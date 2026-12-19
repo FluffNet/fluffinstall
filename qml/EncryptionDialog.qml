@@ -192,8 +192,19 @@ Dialog {
                 leftPadding: 38
                 rightPadding: 38
 
-                FieldButton {
+                InstallerButton {
                     objectName: "saveKey"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 32
+                    height: 30
+                    padding: 0
+                    display: AbstractButton.IconOnly
+                    icon.width: 20
+                    icon.height: 20
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
                     icon.name: "document-save"
                     Accessible.name: "Save recovery key to a file"
                     enabled: recovery.length === 39
