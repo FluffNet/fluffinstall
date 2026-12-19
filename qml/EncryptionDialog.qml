@@ -194,7 +194,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Choose a strong password you can type at startup.\nWithout this password, you cannot recover your files."
+                text: "Choose a password you can type during startup.\nThis password unlocks your drive."
             }
             PasswordEntry {
                 id: first
