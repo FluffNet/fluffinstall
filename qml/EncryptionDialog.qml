@@ -152,7 +152,8 @@ Dialog {
             objectName: "tpm"
             visible: enabledBox.checked
             enabled: dialog.tpmAvailable
-            text: dialog.tpmAvailable ? "Unlock automatically with TPM 2.0" : "TPM 2.0 unavailable"
+            text: dialog.tpmAvailable ? "Unlock automatically with TPM 2.0"
+                : "TPM 2.0 is unavailable or disabled on this computer"
         }
         RadioButton {
             id: password
