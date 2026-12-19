@@ -86,6 +86,7 @@ Dialog {
 
     component PasswordEntry: Entry {
         id: field
+        leftPadding: 7
         rightPadding: eye.width + 6
         echoMode: eye.checked ? TextInput.Normal : TextInput.Password
         onVisibleChanged: if (!visible) eye.checked = false
