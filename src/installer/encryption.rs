@@ -3,6 +3,7 @@
 use super::{privileged_program, run_cleanup, wait_for_privileged_child};
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -22,6 +23,36 @@ pub fn recovery_key() -> std::io::Result<String> {
         .map(|b| format!("{:02X}{:02X}", b[0], b[1]))
         .collect::<Vec<_>>()
         .join("-"))
+}
+
+fn valid_recovery_key(key: &[u8]) -> bool {
+    key.len() == 39
+        && key
+            .split(|b| *b == b'-')
+            .all(|part| part.len() == 4 && part.iter().all(u8::is_ascii_hexdigit))
+}
+
+pub fn save_recovery_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
+    if !path.is_absolute() || !valid_recovery_key(key) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    // Write privately alongside the destination, then replace only after a full write.
+    let mut nonce = [0u8; 16];
+    fs::File::open("/dev/urandom")?.read_exact(&mut nonce)?;
+    let temp = path.with_file_name(format!(".fluffinstall-{:032x}", u128::from_ne_bytes(nonce)));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = file
+        .write_all(key)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 pub struct Request {
@@ -55,15 +86,7 @@ impl Request {
         let tpm = match self.mode.as_str() {
             "off" if self.key.is_empty() => return Ok(None),
             "password" if valid_password(&self.key) => false,
-            "tpm"
-                if self.key.len() == 39
-                    && self
-                        .key
-                        .split(|b| *b == b'-')
-                        .all(|part| part.len() == 4 && part.iter().all(u8::is_ascii_hexdigit)) =>
-            {
-                true
-            }
+            "tpm" if valid_recovery_key(&self.key) => true,
             _ => return Err("Invalid drive encryption settings.".into()),
         };
         if tpm && !tpm_available() {
@@ -281,6 +304,25 @@ mod tests {
         ] {
             assert!(!valid_password(value.as_bytes()));
         }
+    }
+
+    #[test]
+    fn export_exact_key_privately() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fluff-export-{}", recovery_key().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("key with spaces");
+        let key = recovery_key().unwrap();
+        save_recovery_key(&path, key.as_bytes()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), key.as_bytes());
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        assert!(save_recovery_key(&path, b"invalid").is_err());
+        assert_eq!(fs::read(&path).unwrap(), key.as_bytes());
+        let next = recovery_key().unwrap();
+        save_recovery_key(&path, next.as_bytes()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), next.as_bytes());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

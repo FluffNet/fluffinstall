@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
+import QtCore
 
 Dialog {
     id: dialog
@@ -62,6 +64,26 @@ Dialog {
         }
     }
 
+    component FieldButton: ToolButton {
+        anchors.right: parent.right
+        anchors.rightMargin: 2
+        anchors.verticalCenter: parent.verticalCenter
+        width: 32
+        height: 32
+        focusPolicy: Qt.TabFocus
+        hoverEnabled: true
+        icon.width: 22
+        icon.height: 22
+        icon.color: "#334155"
+        ToolTip.visible: hovered
+        ToolTip.text: Accessible.name
+        background: Rectangle {
+            radius: 3
+            color: parent.hovered ? "#e6edf5" : "transparent"
+            border.color: parent.activeFocus ? "#820101" : "transparent"
+        }
+    }
+
     component PasswordEntry: Entry {
         id: field
         rightPadding: eye.width + 6
@@ -69,29 +91,12 @@ Dialog {
         onVisibleChanged: if (!visible) eye.checked = false
         onTextChanged: if (!length) eye.checked = false
 
-        ToolButton {
+        FieldButton {
             id: eye
             objectName: field.objectName + "Eye"
-            anchors.right: parent.right
-            anchors.rightMargin: 2
-            anchors.verticalCenter: parent.verticalCenter
-            width: 32
-            height: 32
-            focusPolicy: Qt.TabFocus
             checkable: true
-            hoverEnabled: true
             icon.name: checked ? "view-visible-off" : "view-visible"
-            icon.width: 22
-            icon.height: 22
-            icon.color: "#334155"
             Accessible.name: checked ? "Hide password" : "Show password"
-            ToolTip.visible: hovered
-            ToolTip.text: Accessible.name
-            background: Rectangle {
-                radius: 3
-                color: eye.hovered ? "#e6edf5" : "transparent"
-                border.color: eye.activeFocus ? "#820101" : "transparent"
-            }
         }
     }
 
@@ -115,6 +120,9 @@ Dialog {
     // Keep the applied key unchanged until the user confirms the new one.
     readonly property bool editingTpm: visible && enabledBox.checked && tpm.checked
     onEditingTpmChanged: {
+        saveStatus.text = ""
+        if (!editingTpm)
+            saveDialog.close()
         saved.checked = false
         recovery.text = editingTpm ? encryptionBackend.newRecoveryKey() : ""
     }
@@ -163,7 +171,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Write down or take a picture of the key, including the dashes. Keep it safe and private."
+                text: "Save the key to another drive, write it down or take a picture. Include the dashes and keep it private."
             }
             Label {
                 Layout.fillWidth: true
@@ -181,6 +189,43 @@ Dialog {
                 font.pixelSize: 16
                 horizontalAlignment: TextInput.AlignHCenter
                 placeholderText: "Could not generate a recovery key"
+                leftPadding: 38
+                rightPadding: 38
+
+                FieldButton {
+                    objectName: "saveKey"
+                    icon.name: "document-save"
+                    Accessible.name: "Save recovery key to a file"
+                    enabled: recovery.length === 39
+                    onClicked: {
+                        saveStatus.text = ""
+                        saveDialog.selectedFile = StandardPaths.writableLocation(StandardPaths.HomeLocation)
+                            + "/flufflinux-recovery-key"
+                        saveDialog.open()
+                    }
+                }
+                Dialogs.FileDialog {
+                    id: saveDialog
+                    objectName: "saveDialog"
+                    title: "Save recovery key"
+                    fileMode: Dialogs.FileDialog.SaveFile
+                    onAccepted: {
+                        if (!dialog.editingTpm)
+                            return
+                        saveStatus.success = dialog.encryptionBackend.saveRecoveryKey(selectedFile, recovery.text)
+                        saveStatus.text = saveStatus.success ? "Recovery key saved."
+                            : "Could not save the recovery key. Choose a writable folder on a local drive."
+                    }
+                }
+            }
+            Label {
+                id: saveStatus
+                objectName: "saveStatus"
+                property bool success: false
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                visible: text.length > 0
+                color: success ? "#166534" : "#bd2424"
             }
             CheckBox {
                 id: saved

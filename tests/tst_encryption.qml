@@ -15,6 +15,13 @@ TestCase {
         id: mock
         property bool available: true
         function tpmAvailable() { return available }
+        property string exported: ""
+        property bool writable: true
+        function saveRecoveryKey(url, key) {
+            if (writable)
+                exported = key
+            return writable
+        }
         property int count: 0
         readonly property string latestKey: "0123-4567-89AB-CDEF-0123-4567-89AB-" + String(count).padStart(4, "0")
         function newRecoveryKey() {
@@ -101,6 +108,35 @@ TestCase {
         verify(!preview.checked)
         for (const field of fields)
             compare(field.text, "")
+    }
+
+    function test_saveRecoveryKey() {
+        dialog.configure(false)
+        tryCompare(dialog, "opened", true)
+        control("enable").click()
+        const save = control("saveKey")
+        const picker = control("saveDialog")
+        const status = control("saveStatus")
+        verify(save.visible && save.enabled)
+        save.click()
+        tryCompare(picker, "visible", true)
+        verify(picker.selectedFile.toString().endsWith("/flufflinux-recovery-key"))
+        picker.reject()
+        compare(mock.exported, "")
+        compare(status.text, "")
+        mock.writable = false
+        picker.accepted()
+        verify(!status.success && status.text.length > 0)
+        mock.writable = true
+        picker.accepted()
+        compare(mock.exported, control("recovery").text)
+        verify(status.success)
+        verify(!control("saved").checked && !control("apply").enabled)
+        control("password").click()
+        verify(!save.visible)
+        control("tpm").click()
+        compare(status.text, "")
+        verify(control("recovery").text !== mock.exported)
     }
 
     function test_recoveryKeySelection() {

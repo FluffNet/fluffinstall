@@ -2,7 +2,7 @@
 
 use crate::{installer, single_instance};
 use cxx_qt::Threading;
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QString, QUrl};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -32,6 +32,8 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qurl.h");
+        type QUrl = cxx_qt_lib::QUrl;
     }
 
     extern "RustQt" {
@@ -77,6 +79,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "newRecoveryKey"]
         fn new_recovery_key(&self) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "saveRecoveryKey"]
+        fn save_recovery_key(&self, url: &QUrl, key: &QString) -> bool;
 
         #[qinvokable]
         #[cxx_name = "startInstallation"]
@@ -162,6 +168,18 @@ impl qobject::InstallerBackend {
 
     pub fn tpm_available(&self) -> bool {
         installer::encryption::tpm_available()
+    }
+
+    pub fn save_recovery_key(&self, url: &QUrl, key: &QString) -> bool {
+        let Some(path) = url.to_local_file() else {
+            return false;
+        };
+        url.host_or_default().is_empty()
+            && installer::encryption::save_recovery_key(
+                std::path::Path::new(&path.to_string()),
+                key.to_string().as_bytes(),
+            )
+            .is_ok()
     }
 
     pub fn new_recovery_key(&self) -> QString {
