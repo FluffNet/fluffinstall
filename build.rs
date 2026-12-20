@@ -11,6 +11,7 @@ fn main() {
                 .qml_file("qml/InstallerButton.qml")
                 .qml_file("qml/DiskIcon.qml"),
         )
+        .qt_module("Widgets")
         .qrc_resources([
             "assets/usb-storage.svg",
             "assets/drive-harddisk.svg",
