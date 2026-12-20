@@ -100,7 +100,7 @@ impl Request {
             .trim()
             .to_owned();
         Ok(Some(Volume {
-            name: format!("fluff-{uuid}"),
+            name: format!("flufflinux-{uuid}"),
             uuid,
             tpm,
             opened: false,
