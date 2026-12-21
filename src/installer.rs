@@ -552,37 +552,91 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
     Err("The selected installation drive is no longer available.".to_string())
 }
 
-fn disable_swap_on_target(target_disk: &str) -> Result<(), String> {
-    let output = command_output("swapon", &["--noheadings", "--raw", "--show=NAME"])
-        .map_err(|_| "swapon failed".to_string())?;
-
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let swap_device = line.trim();
-        if !swap_device.is_empty() && swap_device.starts_with(target_disk) {
-            run("swapoff", &[swap_device])
-                .map_err(|_| format!("swapoff failed for {swap_device}"))?;
-        }
-    }
-    Ok(())
+#[derive(Default)]
+struct TargetUsage {
+    swap: Vec<String>,
+    mounts: Vec<String>,
+    mappings: Vec<String>,
 }
 
-fn force_unmount_target(target_disk: &str) -> Result<(), String> {
-    let output = command_output("lsblk", &["-nr", "-o", "MOUNTPOINT", target_disk])
-        .map_err(|_| "lsblk failed".to_string())?;
-
-    let mut mountpoints = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
-    mountpoints.sort_by_key(|right| std::cmp::Reverse(right.len()));
-
-    for mountpoint in mountpoints {
-        let _ = run("fuser", &["-km", &mountpoint]);
-        run("umount", &["-lf", &mountpoint])
-            .map_err(|_| format!("unmount failed for {mountpoint}"))?;
+fn target_usage(target: &str, listing: &str) -> Result<TargetUsage, String> {
+    let mut usage = TargetUsage::default();
+    let mut luks_devices = Vec::new();
+    let mut found_target = false;
+    for line in listing.lines() {
+        let name = field(line, "NAME");
+        let parent = field(line, "PKNAME");
+        let kind = field(line, "TYPE");
+        match kind.as_str() {
+            "disk" if name == target => found_target = true,
+            "part" if parent == target => {}
+            // A desktop can unmount the filesystem but leave the LUKS device open.
+            "crypt" if luks_devices.contains(&parent) && name.starts_with("/dev/mapper/") => {
+                usage.mappings.push(name.clone());
+            }
+            _ => {
+                return Err(format!(
+                    "Release {name} from the selected drive and try again."
+                ));
+            }
+        }
+        if kind != "crypt" && field(line, "FSTYPE") == "crypto_LUKS" {
+            luks_devices.push(name.clone());
+        }
+        for path in field(line, "MOUNTPOINTS").lines() {
+            match path {
+                "[SWAP]" => usage.swap.push(name.clone()),
+                p if p == "/" || std::path::Path::new(p).starts_with("/run/archiso") => {
+                    return Err("The selected drive is in use by the live system.".into());
+                }
+                p if p.starts_with('/') => usage.mounts.push(p.to_owned()),
+                _ => return Err(format!("Cannot identify the mount on {name}.")),
+            }
+        }
     }
-    Ok(())
+    if !found_target {
+        return Err("The selected drive is no longer available.".into());
+    }
+    // In reverse path order, children precede their parent directories.
+    usage.mounts.sort_unstable_by(|a, b| b.cmp(a));
+    usage.mounts.dedup();
+    Ok(usage)
+}
+
+fn release_target(target: &str) -> Result<(), String> {
+    let output = command_output(
+        "lsblk",
+        &["-nPp", "-o", "NAME,PKNAME,TYPE,FSTYPE,MOUNTPOINTS", target],
+    )
+    .ok()
+    .filter(|out| out.status.success())
+    .ok_or("Cannot inspect the selected drive.")?;
+    let listing =
+        std::str::from_utf8(&output.stdout).map_err(|_| "Cannot read the drive's mount paths.")?;
+    target_usage(target, listing)?.release(run)
+}
+
+impl TargetUsage {
+    fn release(
+        self,
+        mut execute: impl FnMut(&str, &[&str]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for name in self.swap {
+            execute("swapoff", &[&name])
+                .map_err(|_| format!("Could not disable swap on {name}."))?;
+        }
+        for path in self.mounts {
+            execute("umount", &["--", &path])
+                .map_err(|_| format!("Close files and applications using {path} and try again."))?;
+        }
+        for name in self.mappings {
+            // Never force or defer removal. A busy mapping must block formatting.
+            execute("cryptsetup", &["close", &name]).map_err(|_| {
+                format!("Could not lock {name}. Close apps using this drive and try again.")
+            })?;
+        }
+        Ok(())
+    }
 }
 
 fn reinforce_root_labels(target_disk: &str, root_part: &str) {
@@ -1535,25 +1589,15 @@ pub fn install(
     preinstallation_operation!(check_cancelled(cancel_requested));
 
     report(&mut callback, 2, 0, 0, "Preparing...");
-    installation_operation!(disable_swap_on_target(target_disk).map_err(|error| {
-        if error == CANCELLED_MESSAGE {
-            error
-        } else {
-            format!("Failed to prepare the drive: {error}. The drive was not formatted.")
-        }
+    preinstallation_operation!(release_target(target_disk).map_err(|error| {
+        format!("Failed to prepare the drive. {error} The drive was not formatted.")
     }));
-    installation_operation!(force_unmount_target(target_disk).map_err(|error| {
-        if error == CANCELLED_MESSAGE {
-            error
-        } else {
-            format!("Failed to prepare the drive: {error}. The drive was not formatted.")
-        }
-    }));
+    preinstallation_operation!(check_cancelled(cancel_requested));
 
     // Keep swap inside the Btrfs filesystem so it can be resized without
     // repartitioning the drive. The separate subvolume also keeps it out of
     // future root snapshots.
-    installation_operation!(format_drive("wipefs", &["--all", target_disk]));
+    preinstallation_operation!(format_drive("wipefs", &["--all", target_disk]));
     installation_operation!(format_drive(
         "parted",
         &["--script", target_disk, "mklabel", "gpt"]
@@ -1969,6 +2013,69 @@ mod tests {
         ensure_grub_splash, ensure_mkinitcpio_plymouth, field, handle_update_protocol_line,
         transaction_counter, update_failure_is_fatal, verification_stage,
     };
+
+    #[test]
+    fn release_idle_luks_mapping_after_desktop_unmount() {
+        let listing = r#"NAME="/dev/sda" PKNAME="" TYPE="disk" FSTYPE="" MOUNTPOINTS=""
+NAME="/dev/sda2" PKNAME="/dev/sda" TYPE="part" FSTYPE="crypto_LUKS" MOUNTPOINTS=""
+NAME="/dev/mapper/luks-example" PKNAME="/dev/sda2" TYPE="crypt" FSTYPE="btrfs" MOUNTPOINTS="""#;
+        let usage = super::target_usage("/dev/sda", listing).unwrap();
+        assert!(usage.mounts.is_empty());
+        assert_eq!(usage.mappings, ["/dev/mapper/luks-example"]);
+        assert!(
+            super::target_usage(
+                "/dev/sda",
+                &listing.replace("sda2\" TYPE=\"crypt", "sdb2\" TYPE=\"crypt")
+            )
+            .is_err()
+        );
+        assert!(
+            super::target_usage("/dev/sda", &listing.replace("crypto_LUKS", "LVM2_member"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn busy_mount_stops_before_close() {
+        let usage = super::TargetUsage {
+            mounts: vec!["/run/media/fluff/Fluff Linux".into()],
+            mappings: vec!["/dev/mapper/luks-example".into()],
+            ..Default::default()
+        };
+        let error = usage
+            .release(|program, args| {
+                assert_eq!(program, "umount");
+                assert_eq!(args, ["--", "/run/media/fluff/Fluff Linux"]);
+                Err("busy".into())
+            })
+            .unwrap_err();
+        assert!(error.contains("Fluff Linux"));
+    }
+
+    #[test]
+    fn release_only_target_mounts_and_swap() {
+        let listing = r#"NAME="/dev/nvme0n1" PKNAME="" TYPE="disk" MOUNTPOINTS=""
+NAME="/dev/nvme0n1p2" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="[SWAP]"
+NAME="/dev/nvme0n1p3" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="/run/media/fluff/Fluff\x20Linux\x0a/run/media/fluff/Fluff\x20Linux/home""#;
+        let usage = super::target_usage("/dev/nvme0n1", listing).unwrap();
+        assert_eq!(usage.swap, ["/dev/nvme0n1p2"]);
+        assert_eq!(
+            usage.mounts,
+            [
+                "/run/media/fluff/Fluff Linux/home",
+                "/run/media/fluff/Fluff Linux"
+            ]
+        );
+        assert!(usage.mappings.is_empty());
+        assert!(
+            super::target_usage(
+                "/dev/nvme0n1",
+                &listing.replace("[SWAP]", "/run/archiso/bootmnt")
+            )
+            .is_err()
+        );
+        assert!(super::target_usage("/dev/nvme0n1", "").is_err());
+    }
 
     #[test]
     fn lsblk_fields_match_complete_keys_and_decode_spaces() {
