@@ -1,6 +1,8 @@
 //! Performs the installation and reports each visible stage to the interface.
 
 mod busy;
+mod storage;
+use storage::Layer;
 pub mod encryption;
 
 use std::fs;
@@ -557,33 +559,53 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
 struct TargetUsage {
     swap: Vec<String>,
     mounts: Vec<(String, String)>,
-    mappings: Vec<String>,
+    layers: Vec<Layer>,
 }
 
 fn target_usage(target: &str, listing: &str) -> Result<TargetUsage, String> {
     let mut usage = TargetUsage::default();
-    let mut luks_devices = Vec::new();
+    let mut parents = std::collections::HashMap::new();
     let mut found_target = false;
     for line in listing.lines() {
         let name = field(line, "NAME");
         let parent = field(line, "PKNAME");
         let kind = field(line, "TYPE");
-        match kind.as_str() {
-            "disk" if name == target => found_target = true,
-            "part" if parent == target => {}
-            // A desktop can unmount the filesystem but leave the LUKS device open.
-            "crypt" if luks_devices.contains(&parent) && name.starts_with("/dev/mapper/") => {
-                usage.mappings.push(name.clone());
+        let backing = parents.get(&parent).map(String::as_str);
+        let layer = match kind.as_str() {
+            "disk" if name == target => {
+                found_target = true;
+                None
+            }
+            "part" if backing.is_some() => None,
+            "crypt" if backing == Some("crypto_LUKS") && name.starts_with("/dev/mapper/") => {
+                Some(Layer::Luks(name.clone()))
+            }
+            "lvm" if backing == Some("LVM2_member") && name.starts_with("/dev/mapper/") => {
+                Some(Layer::LogicalVolume(name.clone()))
+            }
+            "raid0" | "raid1" | "raid4" | "raid5" | "raid6" | "raid10" | "linear"
+                if backing == Some("linux_raid_member") && name.starts_with("/dev/md") =>
+            {
+                Some(Layer::Raid(name.clone()))
             }
             _ => {
                 return Err(format!(
                     "Release {name} from the selected drive and try again."
                 ));
             }
+        };
+        if let Some(layer) = layer {
+            // Multi-parent devices appear once per parent. Keep the last visit
+            // so reverse order releases every child before any of its parents.
+            usage.layers.retain(|item| item != &layer);
+            usage.layers.push(layer);
         }
-        if kind != "crypt" && field(line, "FSTYPE") == "crypto_LUKS" {
-            luks_devices.push(name.clone());
+        let filesystem = field(line, "FSTYPE");
+        let kernel = field(line, "KNAME");
+        if !kernel.is_empty() {
+            parents.insert(kernel, filesystem.clone());
         }
+        parents.insert(name.clone(), filesystem);
         for path in field(line, "MOUNTPOINTS").lines() {
             match path {
                 "[SWAP]" => usage.swap.push(name.clone()),
@@ -601,20 +623,29 @@ fn target_usage(target: &str, listing: &str) -> Result<TargetUsage, String> {
     // In reverse path order, children precede their parent directories.
     usage.mounts.sort_unstable_by(|a, b| b.cmp(a));
     usage.mounts.dedup();
+    usage.swap.sort_unstable();
+    usage.swap.dedup();
     Ok(usage)
 }
 
 fn release_target(target: &str) -> Result<(), String> {
     let output = command_output(
         "lsblk",
-        &["-nPp", "-o", "NAME,PKNAME,TYPE,FSTYPE,MOUNTPOINTS", target],
+        &[
+            "-nPp",
+            "-o",
+            "NAME,KNAME,PKNAME,TYPE,FSTYPE,MOUNTPOINTS",
+            target,
+        ],
     )
     .ok()
     .filter(|out| out.status.success())
     .ok_or("Cannot inspect the selected drive.")?;
     let listing =
         std::str::from_utf8(&output.stdout).map_err(|_| "Cannot read the drive's mount paths.")?;
-    target_usage(target, listing)?.release(run, busy::unmount)
+    let usage = target_usage(target, listing)?;
+    storage::verify(listing)?;
+    usage.release(run, busy::unmount)
 }
 
 impl TargetUsage {
@@ -630,11 +661,9 @@ impl TargetUsage {
         for (path, device) in self.mounts {
             unmount(&device, &path)?;
         }
-        for name in self.mappings {
-            // Never force or defer removal. A busy mapping must block formatting.
-            execute("cryptsetup", &["close", &name]).map_err(|_| {
-                format!("Could not lock {name}. Close apps using this drive and try again.")
-            })?;
+        for layer in self.layers.iter().rev() {
+            check_cancelled(&INSTALLATION_CANCEL_REQUESTED)?;
+            layer.release(&mut execute)?;
         }
         Ok(())
     }
@@ -2022,7 +2051,10 @@ NAME="/dev/sda2" PKNAME="/dev/sda" TYPE="part" FSTYPE="crypto_LUKS" MOUNTPOINTS=
 NAME="/dev/mapper/luks-example" PKNAME="/dev/sda2" TYPE="crypt" FSTYPE="btrfs" MOUNTPOINTS="""#;
         let usage = super::target_usage("/dev/sda", listing).unwrap();
         assert!(usage.mounts.is_empty());
-        assert_eq!(usage.mappings, ["/dev/mapper/luks-example"]);
+        assert_eq!(
+            usage.layers,
+            [super::Layer::Luks("/dev/mapper/luks-example".into())]
+        );
         assert!(
             super::target_usage(
                 "/dev/sda",
@@ -2037,13 +2069,43 @@ NAME="/dev/mapper/luks-example" PKNAME="/dev/sda2" TYPE="crypt" FSTYPE="btrfs" M
     }
 
     #[test]
+    fn stacked_volumes_release_once_in_dependency_order() {
+        let listing = r#"NAME="/dev/sda" TYPE="disk"
+NAME="/dev/sda1" PKNAME="/dev/sda" TYPE="part" FSTYPE="linux_raid_member"
+NAME="/dev/md127" PKNAME="/dev/sda1" TYPE="raid1" FSTYPE="crypto_LUKS"
+NAME="/dev/sda2" PKNAME="/dev/sda" TYPE="part" FSTYPE="linux_raid_member"
+NAME="/dev/md127" PKNAME="/dev/sda2" TYPE="raid1" FSTYPE="crypto_LUKS"
+NAME="/dev/mapper/vault" KNAME="/dev/dm-0" PKNAME="/dev/md127" TYPE="crypt" FSTYPE="LVM2_member"
+NAME="/dev/mapper/vg-root" PKNAME="/dev/dm-0" TYPE="lvm" FSTYPE="btrfs""#;
+        let mut calls = vec![];
+        super::target_usage("/dev/sda", listing)
+            .unwrap()
+            .release(
+                |cmd, args| {
+                    calls.push(format!("{cmd} {}", args.join(" ")));
+                    Ok(())
+                },
+                |_, _| panic!("no mounts"),
+            )
+            .unwrap();
+        assert_eq!(
+            calls,
+            [
+                "lvchange -an /dev/mapper/vg-root",
+                "cryptsetup close /dev/mapper/vault",
+                "mdadm --stop /dev/md127"
+            ]
+        );
+    }
+
+    #[test]
     fn busy_mount_stops_before_close() {
         let usage = super::TargetUsage {
             mounts: vec![(
                 "/run/media/fluff/Fluff Linux".into(),
                 "/dev/mapper/luks-example".into(),
             )],
-            mappings: vec!["/dev/mapper/luks-example".into()],
+            layers: vec![super::Layer::Luks("/dev/mapper/luks-example".into())],
             ..Default::default()
         };
         let error = usage
@@ -2077,7 +2139,7 @@ NAME="/dev/nvme0n1p3" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="/run/media/
                 "/run/media/fluff/Fluff Linux"
             ]
         );
-        assert!(usage.mappings.is_empty());
+        assert!(usage.layers.is_empty());
         assert!(
             super::target_usage(
                 "/dev/nvme0n1",
