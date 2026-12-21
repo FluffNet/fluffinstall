@@ -1,5 +1,6 @@
 //! Performs the installation and reports each visible stage to the interface.
 
+mod busy;
 pub mod encryption;
 
 use std::fs;
@@ -555,7 +556,7 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
 #[derive(Default)]
 struct TargetUsage {
     swap: Vec<String>,
-    mounts: Vec<String>,
+    mounts: Vec<(String, String)>,
     mappings: Vec<String>,
 }
 
@@ -589,7 +590,7 @@ fn target_usage(target: &str, listing: &str) -> Result<TargetUsage, String> {
                 p if p == "/" || std::path::Path::new(p).starts_with("/run/archiso") => {
                     return Err("The selected drive is in use by the live system.".into());
                 }
-                p if p.starts_with('/') => usage.mounts.push(p.to_owned()),
+                p if p.starts_with('/') => usage.mounts.push((p.to_owned(), name.clone())),
                 _ => return Err(format!("Cannot identify the mount on {name}.")),
             }
         }
@@ -613,21 +614,21 @@ fn release_target(target: &str) -> Result<(), String> {
     .ok_or("Cannot inspect the selected drive.")?;
     let listing =
         std::str::from_utf8(&output.stdout).map_err(|_| "Cannot read the drive's mount paths.")?;
-    target_usage(target, listing)?.release(run)
+    target_usage(target, listing)?.release(run, busy::unmount)
 }
 
 impl TargetUsage {
     fn release(
         self,
         mut execute: impl FnMut(&str, &[&str]) -> Result<(), String>,
+        mut unmount: impl FnMut(&str, &str) -> Result<(), String>,
     ) -> Result<(), String> {
         for name in self.swap {
             execute("swapoff", &[&name])
                 .map_err(|_| format!("Could not disable swap on {name}."))?;
         }
-        for path in self.mounts {
-            execute("umount", &["--", &path])
-                .map_err(|_| format!("Close files and applications using {path} and try again."))?;
+        for (path, device) in self.mounts {
+            unmount(&device, &path)?;
         }
         for name in self.mappings {
             // Never force or defer removal. A busy mapping must block formatting.
@@ -2038,18 +2039,24 @@ NAME="/dev/mapper/luks-example" PKNAME="/dev/sda2" TYPE="crypt" FSTYPE="btrfs" M
     #[test]
     fn busy_mount_stops_before_close() {
         let usage = super::TargetUsage {
-            mounts: vec!["/run/media/fluff/Fluff Linux".into()],
+            mounts: vec![(
+                "/run/media/fluff/Fluff Linux".into(),
+                "/dev/mapper/luks-example".into(),
+            )],
             mappings: vec!["/dev/mapper/luks-example".into()],
             ..Default::default()
         };
         let error = usage
-            .release(|program, args| {
-                assert_eq!(program, "umount");
-                assert_eq!(args, ["--", "/run/media/fluff/Fluff Linux"]);
-                Err("busy".into())
-            })
+            .release(
+                |_, _| panic!("must not close a busy mapping"),
+                |device, path| {
+                    assert_eq!(device, "/dev/mapper/luks-example");
+                    assert_eq!(path, "/run/media/fluff/Fluff Linux");
+                    Err("busy".into())
+                },
+            )
             .unwrap_err();
-        assert!(error.contains("Fluff Linux"));
+        assert_eq!(error, "busy");
     }
 
     #[test]
@@ -2060,7 +2067,11 @@ NAME="/dev/nvme0n1p3" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="/run/media/
         let usage = super::target_usage("/dev/nvme0n1", listing).unwrap();
         assert_eq!(usage.swap, ["/dev/nvme0n1p2"]);
         assert_eq!(
-            usage.mounts,
+            usage
+                .mounts
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
             [
                 "/run/media/fluff/Fluff Linux/home",
                 "/run/media/fluff/Fluff Linux"
