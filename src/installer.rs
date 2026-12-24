@@ -1,5 +1,10 @@
 //! Performs the installation and reports each visible stage to the interface.
 
+mod busy;
+mod storage;
+use storage::Layer;
+pub mod encryption;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -457,6 +462,55 @@ fn generic_command_error(command: &str) -> String {
     }
 }
 
+fn target_fstab(generated: &str) -> Result<String, String> {
+    // genfstab includes active swap from the entire live session, even outside /mnt.
+    let mut result = String::new();
+    let mut has_root = false;
+    for line in generated.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let Some(source) = fields.next() else {
+            continue;
+        };
+        if source.starts_with('#') {
+            continue;
+        }
+        let mount = fields.next();
+        match fields.next() {
+            Some("swap") => continue,
+            None => return Err("Invalid filesystem entry from genfstab.".into()),
+            _ => {}
+        }
+        has_root |= mount == Some("/");
+        result.push_str(line);
+        result.push('\n');
+    }
+    if !has_root {
+        return Err("Missing root filesystem in generated fstab.".into());
+    }
+    result.push_str("/swap/swapfile none swap defaults 0 0\n");
+    Ok(result)
+}
+
+fn write_target_fstab() -> Result<(), String> {
+    let output = command_output("pkexec", &["/usr/bin/genfstab", "-U", "/mnt"])
+        .map_err(|_| generic_command_error("genfstab"))?;
+    if !output.status.success() {
+        return Err(generic_command_error("genfstab"));
+    }
+    let generated =
+        std::str::from_utf8(&output.stdout).map_err(|_| generic_command_error("genfstab"))?;
+    let contents = target_fstab(generated)?;
+    run(
+        "sh",
+        &[
+            "-c",
+            r#"printf '%s' "$1" > /mnt/etc/fstab"#,
+            "sh",
+            &contents,
+        ],
+    )
+}
+
 fn run_bootloader(command: &str, args: &[&str]) -> Result<(), String> {
     let mut child = Command::new("pkexec")
         .process_group(0)
@@ -519,7 +573,17 @@ fn decode_lsblk_value(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-fn validate_target(target_disk: &str) -> Result<(), String> {
+// Read the whole disk before opening LUKS. Removable flash drives can
+// report ROTA=1, so leave ambiguous devices to Btrfs autodetection.
+fn is_rotating_disk(line: &str) -> bool {
+    let name = field(line, "NAME");
+    field(line, "ROTA") == "1"
+        && field(line, "RM") == "0"
+        && !name.starts_with("mmcblk")
+        && !name.starts_with("nvme")
+}
+
+fn validate_target(target_disk: &str) -> Result<bool, String> {
     let output = command_output(
         "lsblk",
         &[
@@ -527,7 +591,7 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
             "-b",
             "-P",
             "--output",
-            "NAME,SIZE,TYPE",
+            "NAME,SIZE,TYPE,ROTA,RM",
             "--noheadings",
         ],
     )
@@ -544,43 +608,124 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
                     "The selected drive must have at least {MIN_STORAGE_GIB} GiB of usable space."
                 ));
             }
-            return Ok(());
+            return Ok(is_rotating_disk(line));
         }
     }
     Err("The selected installation drive is no longer available.".to_string())
 }
 
-fn disable_swap_on_target(target_disk: &str) -> Result<(), String> {
-    let output = command_output("swapon", &["--noheadings", "--raw", "--show=NAME"])
-        .map_err(|_| "swapon failed".to_string())?;
-
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let swap_device = line.trim();
-        if !swap_device.is_empty() && swap_device.starts_with(target_disk) {
-            run("swapoff", &[swap_device])
-                .map_err(|_| format!("swapoff failed for {swap_device}"))?;
-        }
-    }
-    Ok(())
+#[derive(Default)]
+struct TargetUsage {
+    swap: Vec<String>,
+    mounts: Vec<(String, String)>,
+    layers: Vec<Layer>,
 }
 
-fn force_unmount_target(target_disk: &str) -> Result<(), String> {
-    let output = command_output("lsblk", &["-nr", "-o", "MOUNTPOINT", target_disk])
-        .map_err(|_| "lsblk failed".to_string())?;
-
-    let mut mountpoints = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
-    mountpoints.sort_by_key(|right| std::cmp::Reverse(right.len()));
-
-    for mountpoint in mountpoints {
-        let _ = run("fuser", &["-km", &mountpoint]);
-        run("umount", &["-lf", &mountpoint])
-            .map_err(|_| format!("unmount failed for {mountpoint}"))?;
+fn target_usage(target: &str, listing: &str) -> Result<TargetUsage, String> {
+    let mut usage = TargetUsage::default();
+    let mut parents = std::collections::HashMap::new();
+    let mut found_target = false;
+    for line in listing.lines() {
+        let name = field(line, "NAME");
+        let parent = field(line, "PKNAME");
+        let kind = field(line, "TYPE");
+        let backing = parents.get(&parent).map(String::as_str);
+        let layer = match kind.as_str() {
+            "disk" if name == target => {
+                found_target = true;
+                None
+            }
+            "part" if backing.is_some() => None,
+            "crypt" if backing == Some("crypto_LUKS") && name.starts_with("/dev/mapper/") => {
+                Some(Layer::Luks(name.clone()))
+            }
+            "lvm" if backing == Some("LVM2_member") && name.starts_with("/dev/mapper/") => {
+                Some(Layer::LogicalVolume(name.clone()))
+            }
+            "raid0" | "raid1" | "raid4" | "raid5" | "raid6" | "raid10" | "linear"
+                if backing == Some("linux_raid_member") && name.starts_with("/dev/md") =>
+            {
+                Some(Layer::Raid(name.clone()))
+            }
+            _ => {
+                return Err(format!(
+                    "Release {name} from the selected drive and try again."
+                ));
+            }
+        };
+        if let Some(layer) = layer {
+            // Multi-parent devices appear once per parent. Keep the last visit
+            // so reverse order releases every child before any of its parents.
+            usage.layers.retain(|item| item != &layer);
+            usage.layers.push(layer);
+        }
+        let filesystem = field(line, "FSTYPE");
+        let kernel = field(line, "KNAME");
+        if !kernel.is_empty() {
+            parents.insert(kernel, filesystem.clone());
+        }
+        parents.insert(name.clone(), filesystem);
+        for path in field(line, "MOUNTPOINTS").lines() {
+            match path {
+                "[SWAP]" => usage.swap.push(name.clone()),
+                p if p == "/" || std::path::Path::new(p).starts_with("/run/archiso") => {
+                    return Err("The selected drive is in use by the live system.".into());
+                }
+                p if p.starts_with('/') => usage.mounts.push((p.to_owned(), name.clone())),
+                _ => return Err(format!("Cannot identify the mount on {name}.")),
+            }
+        }
     }
-    Ok(())
+    if !found_target {
+        return Err("The selected drive is no longer available.".into());
+    }
+    // In reverse path order, children precede their parent directories.
+    usage.mounts.sort_unstable_by(|a, b| b.cmp(a));
+    usage.mounts.dedup();
+    usage.swap.sort_unstable();
+    usage.swap.dedup();
+    Ok(usage)
+}
+
+fn release_target(target: &str) -> Result<(), String> {
+    let output = command_output(
+        "lsblk",
+        &[
+            "-nPp",
+            "-o",
+            "NAME,KNAME,PKNAME,TYPE,FSTYPE,MOUNTPOINTS",
+            target,
+        ],
+    )
+    .ok()
+    .filter(|out| out.status.success())
+    .ok_or("Cannot inspect the selected drive.")?;
+    let listing =
+        std::str::from_utf8(&output.stdout).map_err(|_| "Cannot read the drive's mount paths.")?;
+    let usage = target_usage(target, listing)?;
+    storage::verify(listing)?;
+    usage.release(run, busy::unmount)
+}
+
+impl TargetUsage {
+    fn release(
+        self,
+        mut execute: impl FnMut(&str, &[&str]) -> Result<(), String>,
+        mut unmount: impl FnMut(&str, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for name in self.swap {
+            execute("swapoff", &[&name])
+                .map_err(|_| format!("Could not disable swap on {name}."))?;
+        }
+        for (path, device) in self.mounts {
+            unmount(&device, &path)?;
+        }
+        for layer in self.layers.iter().rev() {
+            check_cancelled(&INSTALLATION_CANCEL_REQUESTED)?;
+            layer.release(&mut execute)?;
+        }
+        Ok(())
+    }
 }
 
 fn reinforce_root_labels(target_disk: &str, root_part: &str) {
@@ -1457,6 +1602,7 @@ pub fn install(
     target_disk: &str,
     hostname: &str,
     install_updates: bool,
+    encryption: encryption::Request,
     cancel_requested: &AtomicBool,
     mut callback: impl FnMut(Progress),
 ) -> Result<(), String> {
@@ -1523,7 +1669,8 @@ pub fn install(
         }};
     }
 
-    preinstallation_operation!(validate_target(target_disk));
+    let hdd = preinstallation_operation!(validate_target(target_disk));
+    let mut volume = preinstallation_operation!(encryption.prepare());
     preinstallation_operation!(validate_fluffsetup_session_files());
     if install_updates {
         preinstallation_operation!(validate_system_update_files());
@@ -1531,25 +1678,15 @@ pub fn install(
     preinstallation_operation!(check_cancelled(cancel_requested));
 
     report(&mut callback, 2, 0, 0, "Preparing...");
-    installation_operation!(disable_swap_on_target(target_disk).map_err(|error| {
-        if error == CANCELLED_MESSAGE {
-            error
-        } else {
-            format!("Failed to prepare the drive: {error}. The drive was not formatted.")
-        }
+    preinstallation_operation!(release_target(target_disk).map_err(|error| {
+        format!("Failed to prepare the drive. {error} The drive was not formatted.")
     }));
-    installation_operation!(force_unmount_target(target_disk).map_err(|error| {
-        if error == CANCELLED_MESSAGE {
-            error
-        } else {
-            format!("Failed to prepare the drive: {error}. The drive was not formatted.")
-        }
-    }));
+    preinstallation_operation!(check_cancelled(cancel_requested));
 
     // Keep swap inside the Btrfs filesystem so it can be resized without
     // repartitioning the drive. The separate subvolume also keeps it out of
     // future root snapshots.
-    installation_operation!(format_drive("wipefs", &["--all", target_disk]));
+    preinstallation_operation!(format_drive("wipefs", &["--all", target_disk]));
     installation_operation!(format_drive(
         "parted",
         &["--script", target_disk, "mklabel", "gpt"]
@@ -1595,14 +1732,27 @@ pub fn install(
     installation_operation!(format_drive("wipefs", &["-a", &root_part]));
     report(&mut callback, 14, 0, 0, "Formatting drive...");
     installation_operation!(format_drive("mkfs.fat", &["-F32", "-n", "EFI", &boot_part]));
-    installation_operation!(format_drive(
-        "mkfs.btrfs",
-        &["-f", "-L", "Fluff Linux", &root_part]
-    ));
-    reinforce_root_labels(target_disk, &root_part);
+    let root_part = if let Some(volume) = &mut volume {
+        installation_operation!(volume.format_and_open(&root_part, &encryption))
+    } else {
+        root_part
+    };
+    drop(encryption);
+    let mut mkfs_args = vec!["-f", "-L", "Fluff Linux"];
+    let mount_options = if hdd {
+        mkfs_args.extend(["-d", "single", "-m", "dup"]);
+        "compress=zstd:3,noatime,nossd"
+    } else {
+        "compress=zstd,noatime"
+    };
+    mkfs_args.push(&root_part);
+    installation_operation!(format_drive("mkfs.btrfs", &mkfs_args));
+    if volume.is_none() {
+        reinforce_root_labels(target_disk, &root_part);
+    }
     installation_operation!(format_drive(
         "mount",
-        &["-o", "compress=zstd,noatime", &root_part, "/mnt"],
+        &["-o", mount_options, &root_part, "/mnt"],
     ));
     installation_operation!(format_drive("btrfs", &["subvolume", "create", "/mnt/swap"],));
     installation_operation!(format_drive(
@@ -1618,7 +1768,7 @@ pub fn install(
 
     let mut configuration_progress = ConfigurationProgress {
         completed: 0,
-        total: NON_LOCALE_CONFIGURATION_OPERATIONS + 1,
+        total: NON_LOCALE_CONFIGURATION_OPERATIONS + 1 + usize::from(volume.is_some()),
     };
     configuration_progress.report(&mut callback);
 
@@ -1752,16 +1902,7 @@ pub fn install(
         ],
     ));
 
-    config_operation!(run("sh", &["-c", "genfstab -U /mnt >> /mnt/etc/fstab"]));
-    config_operation!(run(
-        "arch-chroot",
-        &[
-            "/mnt",
-            "sh",
-            "-c",
-            "grep -qF '/swap/swapfile' /etc/fstab || printf '%s\\n' '/swap/swapfile none swap defaults 0 0' >> /etc/fstab",
-        ],
-    ));
+    config_operation!(write_target_fstab());
     config_operation!(run(
         "sh",
         &["-c", "arch-chroot /mnt fc-cache -fv 2>/dev/null"]
@@ -1776,6 +1917,9 @@ pub fn install(
     ));
     config_operation!(ensure_target_plymouth_configuration());
     config_operation!(verify_plymouth_configuration());
+    if let Some(volume) = &volume {
+        config_operation!(volume.configure_boot());
+    }
     config_operation!(run("arch-chroot", &["/mnt", "mkinitcpio", "-P"]));
     config_operation!(run_bootloader(
         "arch-chroot",
@@ -1938,6 +2082,9 @@ pub fn install(
     installation_operation!(run("swapoff", &[swap_file]));
     report(&mut callback, 98, 0, 0, "Finalizing installation...");
     installation_operation!(finalize_target());
+    if let Some(volume) = &mut volume {
+        installation_operation!(volume.close());
+    }
     cancel_with_cleanup_if_requested(cancel_requested, swap_file)?;
     finish_cancellable_installation();
     report(&mut callback, 100, 0, 0, "Installation complete");
@@ -1951,6 +2098,143 @@ mod tests {
         ensure_grub_splash, ensure_mkinitcpio_plymouth, field, handle_update_protocol_line,
         transaction_counter, update_failure_is_fatal, verification_stage,
     };
+
+    #[test]
+    fn fstab_keeps_only_installer_swap() {
+        let mounts = "UUID=root / btrfs noatime,nossd 0 0\nUUID=esp /boot vfat defaults 0 2\n";
+        let swaps = "# /dev/sdb1\nUUID=foreign\tnone\tswap\tdefaults 0 0\n/dev/zram0 none swap pri=100 0 0\n/other/swap none swap defaults 0 0\n/swap/swapfile none swap defaults 0 0\n";
+        let expected = format!("{mounts}/swap/swapfile none swap defaults 0 0\n");
+        for input in [
+            mounts.to_string(),
+            format!("{mounts}{swaps}"),
+            expected.clone(),
+        ] {
+            assert_eq!(super::target_fstab(&input).unwrap(), expected);
+        }
+        assert!(super::target_fstab(swaps).is_err());
+        assert!(super::target_fstab("").is_err());
+    }
+
+    #[test]
+    fn hdd_policy_requires_a_fixed_rotating_disk() {
+        for (line, expected) in [
+            (r#"NAME="sda" ROTA="1" RM="0""#, true),
+            (r#"NAME="sdb" ROTA="1" RM="0" TRAN="usb""#, true),
+            (r#"NAME="sda" ROTA="0" RM="0""#, false),
+            (r#"NAME="sda" ROTA="1" RM="1""#, false),
+            (r#"NAME="mmcblk0" ROTA="1" RM="0""#, false),
+            (r#"NAME="nvme0n1" ROTA="1" RM="0""#, false),
+            (r#"NAME="sda" RM="0""#, false),
+        ] {
+            assert_eq!(super::is_rotating_disk(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn release_idle_luks_mapping_after_desktop_unmount() {
+        let listing = r#"NAME="/dev/sda" PKNAME="" TYPE="disk" FSTYPE="" MOUNTPOINTS=""
+NAME="/dev/sda2" PKNAME="/dev/sda" TYPE="part" FSTYPE="crypto_LUKS" MOUNTPOINTS=""
+NAME="/dev/mapper/luks-example" PKNAME="/dev/sda2" TYPE="crypt" FSTYPE="btrfs" MOUNTPOINTS="""#;
+        let usage = super::target_usage("/dev/sda", listing).unwrap();
+        assert!(usage.mounts.is_empty());
+        assert_eq!(
+            usage.layers,
+            [super::Layer::Luks("/dev/mapper/luks-example".into())]
+        );
+        assert!(
+            super::target_usage(
+                "/dev/sda",
+                &listing.replace("sda2\" TYPE=\"crypt", "sdb2\" TYPE=\"crypt")
+            )
+            .is_err()
+        );
+        assert!(
+            super::target_usage("/dev/sda", &listing.replace("crypto_LUKS", "LVM2_member"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn stacked_volumes_release_once_in_dependency_order() {
+        let listing = r#"NAME="/dev/sda" TYPE="disk"
+NAME="/dev/sda1" PKNAME="/dev/sda" TYPE="part" FSTYPE="linux_raid_member"
+NAME="/dev/md127" PKNAME="/dev/sda1" TYPE="raid1" FSTYPE="crypto_LUKS"
+NAME="/dev/sda2" PKNAME="/dev/sda" TYPE="part" FSTYPE="linux_raid_member"
+NAME="/dev/md127" PKNAME="/dev/sda2" TYPE="raid1" FSTYPE="crypto_LUKS"
+NAME="/dev/mapper/vault" KNAME="/dev/dm-0" PKNAME="/dev/md127" TYPE="crypt" FSTYPE="LVM2_member"
+NAME="/dev/mapper/vg-root" PKNAME="/dev/dm-0" TYPE="lvm" FSTYPE="btrfs""#;
+        let mut calls = vec![];
+        super::target_usage("/dev/sda", listing)
+            .unwrap()
+            .release(
+                |cmd, args| {
+                    calls.push(format!("{cmd} {}", args.join(" ")));
+                    Ok(())
+                },
+                |_, _| panic!("no mounts"),
+            )
+            .unwrap();
+        assert_eq!(
+            calls,
+            [
+                "lvchange -an /dev/mapper/vg-root",
+                "cryptsetup close /dev/mapper/vault",
+                "mdadm --stop /dev/md127"
+            ]
+        );
+    }
+
+    #[test]
+    fn busy_mount_stops_before_close() {
+        let usage = super::TargetUsage {
+            mounts: vec![(
+                "/run/media/fluff/Fluff Linux".into(),
+                "/dev/mapper/luks-example".into(),
+            )],
+            layers: vec![super::Layer::Luks("/dev/mapper/luks-example".into())],
+            ..Default::default()
+        };
+        let error = usage
+            .release(
+                |_, _| panic!("must not close a busy mapping"),
+                |device, path| {
+                    assert_eq!(device, "/dev/mapper/luks-example");
+                    assert_eq!(path, "/run/media/fluff/Fluff Linux");
+                    Err("busy".into())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error, "busy");
+    }
+
+    #[test]
+    fn release_only_target_mounts_and_swap() {
+        let listing = r#"NAME="/dev/nvme0n1" PKNAME="" TYPE="disk" MOUNTPOINTS=""
+NAME="/dev/nvme0n1p2" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="[SWAP]"
+NAME="/dev/nvme0n1p3" PKNAME="/dev/nvme0n1" TYPE="part" MOUNTPOINTS="/run/media/fluff/Fluff\x20Linux\x0a/run/media/fluff/Fluff\x20Linux/home""#;
+        let usage = super::target_usage("/dev/nvme0n1", listing).unwrap();
+        assert_eq!(usage.swap, ["/dev/nvme0n1p2"]);
+        assert_eq!(
+            usage
+                .mounts
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "/run/media/fluff/Fluff Linux/home",
+                "/run/media/fluff/Fluff Linux"
+            ]
+        );
+        assert!(usage.layers.is_empty());
+        assert!(
+            super::target_usage(
+                "/dev/nvme0n1",
+                &listing.replace("[SWAP]", "/run/archiso/bootmnt")
+            )
+            .is_err()
+        );
+        assert!(super::target_usage("/dev/nvme0n1", "").is_err());
+    }
 
     #[test]
     fn lsblk_fields_match_complete_keys_and_decode_spaces() {

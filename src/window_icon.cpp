@@ -1,4 +1,4 @@
-#include <QGuiApplication>
+#include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -9,6 +9,12 @@
 #else
 #define FLUFFINSTALL_HAS_KI18N 0
 #endif
+
+// Plasma's native file picker requires a widget-capable application.
+extern "C" QGuiApplication *new_fluffinstall_application(int *argc, char **argv)
+{
+    return new QApplication(*argc, argv);
+}
 
 extern "C" void set_fluffinstall_window_icon()
 {
