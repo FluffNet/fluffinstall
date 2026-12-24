@@ -524,7 +524,17 @@ fn decode_lsblk_value(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-fn validate_target(target_disk: &str) -> Result<(), String> {
+// Read the whole disk before opening LUKS. Removable flash drives can
+// report ROTA=1, so leave ambiguous devices to Btrfs autodetection.
+fn is_rotating_disk(line: &str) -> bool {
+    let name = field(line, "NAME");
+    field(line, "ROTA") == "1"
+        && field(line, "RM") == "0"
+        && !name.starts_with("mmcblk")
+        && !name.starts_with("nvme")
+}
+
+fn validate_target(target_disk: &str) -> Result<bool, String> {
     let output = command_output(
         "lsblk",
         &[
@@ -532,7 +542,7 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
             "-b",
             "-P",
             "--output",
-            "NAME,SIZE,TYPE",
+            "NAME,SIZE,TYPE,ROTA,RM",
             "--noheadings",
         ],
     )
@@ -549,7 +559,7 @@ fn validate_target(target_disk: &str) -> Result<(), String> {
                     "The selected drive must have at least {MIN_STORAGE_GIB} GiB of usable space."
                 ));
             }
-            return Ok(());
+            return Ok(is_rotating_disk(line));
         }
     }
     Err("The selected installation drive is no longer available.".to_string())
@@ -1610,7 +1620,7 @@ pub fn install(
         }};
     }
 
-    preinstallation_operation!(validate_target(target_disk));
+    let hdd = preinstallation_operation!(validate_target(target_disk));
     let mut volume = preinstallation_operation!(encryption.prepare());
     preinstallation_operation!(validate_fluffsetup_session_files());
     if install_updates {
@@ -1679,16 +1689,21 @@ pub fn install(
         root_part
     };
     drop(encryption);
-    installation_operation!(format_drive(
-        "mkfs.btrfs",
-        &["-f", "-L", "Fluff Linux", &root_part]
-    ));
+    let mut mkfs_args = vec!["-f", "-L", "Fluff Linux"];
+    let mount_options = if hdd {
+        mkfs_args.extend(["-d", "single", "-m", "dup"]);
+        "compress=zstd:3,noatime,nossd"
+    } else {
+        "compress=zstd,noatime"
+    };
+    mkfs_args.push(&root_part);
+    installation_operation!(format_drive("mkfs.btrfs", &mkfs_args));
     if volume.is_none() {
         reinforce_root_labels(target_disk, &root_part);
     }
     installation_operation!(format_drive(
         "mount",
-        &["-o", "compress=zstd,noatime", &root_part, "/mnt"],
+        &["-o", mount_options, &root_part, "/mnt"],
     ));
     installation_operation!(format_drive("btrfs", &["subvolume", "create", "/mnt/swap"],));
     installation_operation!(format_drive(
@@ -2043,6 +2058,21 @@ mod tests {
         ensure_grub_splash, ensure_mkinitcpio_plymouth, field, handle_update_protocol_line,
         transaction_counter, update_failure_is_fatal, verification_stage,
     };
+
+    #[test]
+    fn hdd_policy_requires_a_fixed_rotating_disk() {
+        for (line, expected) in [
+            (r#"NAME="sda" ROTA="1" RM="0""#, true),
+            (r#"NAME="sdb" ROTA="1" RM="0" TRAN="usb""#, true),
+            (r#"NAME="sda" ROTA="0" RM="0""#, false),
+            (r#"NAME="sda" ROTA="1" RM="1""#, false),
+            (r#"NAME="mmcblk0" ROTA="1" RM="0""#, false),
+            (r#"NAME="nvme0n1" ROTA="1" RM="0""#, false),
+            (r#"NAME="sda" RM="0""#, false),
+        ] {
+            assert_eq!(super::is_rotating_disk(line), expected, "{line}");
+        }
+    }
 
     #[test]
     fn release_idle_luks_mapping_after_desktop_unmount() {
