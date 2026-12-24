@@ -462,6 +462,55 @@ fn generic_command_error(command: &str) -> String {
     }
 }
 
+fn target_fstab(generated: &str) -> Result<String, String> {
+    // genfstab includes active swap from the entire live session, even outside /mnt.
+    let mut result = String::new();
+    let mut has_root = false;
+    for line in generated.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let Some(source) = fields.next() else {
+            continue;
+        };
+        if source.starts_with('#') {
+            continue;
+        }
+        let mount = fields.next();
+        match fields.next() {
+            Some("swap") => continue,
+            None => return Err("Invalid filesystem entry from genfstab.".into()),
+            _ => {}
+        }
+        has_root |= mount == Some("/");
+        result.push_str(line);
+        result.push('\n');
+    }
+    if !has_root {
+        return Err("Missing root filesystem in generated fstab.".into());
+    }
+    result.push_str("/swap/swapfile none swap defaults 0 0\n");
+    Ok(result)
+}
+
+fn write_target_fstab() -> Result<(), String> {
+    let output = command_output("pkexec", &["/usr/bin/genfstab", "-U", "/mnt"])
+        .map_err(|_| generic_command_error("genfstab"))?;
+    if !output.status.success() {
+        return Err(generic_command_error("genfstab"));
+    }
+    let generated =
+        std::str::from_utf8(&output.stdout).map_err(|_| generic_command_error("genfstab"))?;
+    let contents = target_fstab(generated)?;
+    run(
+        "sh",
+        &[
+            "-c",
+            r#"printf '%s' "$1" > /mnt/etc/fstab"#,
+            "sh",
+            &contents,
+        ],
+    )
+}
+
 fn run_bootloader(command: &str, args: &[&str]) -> Result<(), String> {
     let mut child = Command::new("pkexec")
         .process_group(0)
@@ -1853,16 +1902,7 @@ pub fn install(
         ],
     ));
 
-    config_operation!(run("sh", &["-c", "genfstab -U /mnt >> /mnt/etc/fstab"]));
-    config_operation!(run(
-        "arch-chroot",
-        &[
-            "/mnt",
-            "sh",
-            "-c",
-            "grep -qF '/swap/swapfile' /etc/fstab || printf '%s\\n' '/swap/swapfile none swap defaults 0 0' >> /etc/fstab",
-        ],
-    ));
+    config_operation!(write_target_fstab());
     config_operation!(run(
         "sh",
         &["-c", "arch-chroot /mnt fc-cache -fv 2>/dev/null"]
@@ -2058,6 +2098,22 @@ mod tests {
         ensure_grub_splash, ensure_mkinitcpio_plymouth, field, handle_update_protocol_line,
         transaction_counter, update_failure_is_fatal, verification_stage,
     };
+
+    #[test]
+    fn fstab_keeps_only_installer_swap() {
+        let mounts = "UUID=root / btrfs noatime,nossd 0 0\nUUID=esp /boot vfat defaults 0 2\n";
+        let swaps = "# /dev/sdb1\nUUID=foreign\tnone\tswap\tdefaults 0 0\n/dev/zram0 none swap pri=100 0 0\n/other/swap none swap defaults 0 0\n/swap/swapfile none swap defaults 0 0\n";
+        let expected = format!("{mounts}/swap/swapfile none swap defaults 0 0\n");
+        for input in [
+            mounts.to_string(),
+            format!("{mounts}{swaps}"),
+            expected.clone(),
+        ] {
+            assert_eq!(super::target_fstab(&input).unwrap(), expected);
+        }
+        assert!(super::target_fstab(swaps).is_err());
+        assert!(super::target_fstab("").is_err());
+    }
 
     #[test]
     fn hdd_policy_requires_a_fixed_rotating_disk() {
