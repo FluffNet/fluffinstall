@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
@@ -1021,12 +1020,10 @@ ApplicationWindow {
                             Accessible.name: text
                             contentItem: Row {
                                 spacing: 5
-                                ControlsImpl.IconImage {
+                                PadlockIcon {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 18
-                                    height: 18
-                                    name: encryption.mode === "off" ? "object-unlocked" : "object-locked"
-                                    color: "black"
+                                    unlocked: encryption.mode === "off"
+                                    color: encryptionOption.palette.buttonText
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter

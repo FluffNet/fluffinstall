@@ -9,6 +9,7 @@ fn main() {
                 .qml_file("qml/Main.qml")
                 .qml_file("qml/EncryptionDialog.qml")
                 .qml_file("qml/InstallerButton.qml")
+                .qml_file("qml/PadlockIcon.qml")
                 .qml_file("qml/DiskIcon.qml"),
         )
         .qt_module("Widgets")
