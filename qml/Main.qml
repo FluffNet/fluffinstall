@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.flufflinux.installer
@@ -84,21 +85,39 @@ ApplicationWindow {
                 }
             }
 
+            // Keep pending steps visible on our light surface with any icon theme.
+            Shape {
+                anchors.centerIn: parent
+                width: 20
+                height: 20
+                visible: stepState === "waiting"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "#828c98"
+                    strokeWidth: 1.5
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathSvg {
+                        path: "M 10 4 A 7 7 0 1 1 10 18 A 7 7 0 1 1 10 4 Z"
+                            + " M 8.5 1.5 H 11.5 M 10 1.5 V 4 M 15 6 L 16.5 4.5"
+                            + " M 10 7 V 11 L 13 12.5"
+                    }
+                }
+            }
+
             ToolButton {
                 anchors.fill: parent
-                visible: stepState !== "active"
+                visible: stepState !== "active" && stepState !== "waiting"
                 hoverEnabled: false
                 focusPolicy: Qt.NoFocus
                 background: null
                 display: AbstractButton.IconOnly
                 icon.name: stepState === "completed" ? "emblem-success"
                            : stepState === "failed" ? "dialog-error"
-                           : stepState === "cancelled" ? "dialog-cancel"
-                           : "chronometer"
+                           : stepState === "cancelled" ? "dialog-cancel" : ""
                 icon.width: stepState === "failed" ? 34 : 28
                 icon.height: stepState === "failed" ? 34 : 28
                 icon.color: "transparent"
-                opacity: stepState === "waiting" ? 0.4 : 1
             }
         }
 
@@ -128,7 +147,7 @@ ApplicationWindow {
                 fontSizeMode: step === 5 ? Text.HorizontalFit : Text.FixedSize
                 minimumPixelSize: step === 5 ? 9 : 12
                 color: "#65758b"
-                wrapMode: step === 5 ? Text.NoWrap : Text.WordWrap
+                wrapMode: (step === 3 || step === 5) ? Text.NoWrap : Text.WordWrap
                 Layout.fillWidth: true
             }
         }
