@@ -118,4 +118,4 @@ target/release/fluffinstall
 
 FluffInstall is distributed under the [MIT License](LICENSE).
 
-Copyright © FluffNet LLC
+Copyright © 2026 FluffNet LLC
