@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
+// Some firmware hides the EFI directory if the FAT label is also EFI.
+const BOOT_LABEL: &str = "FL-BOOT";
 const MIN_STORAGE_GIB: u64 = 20;
 const PACKAGE_LIST: &str = include_str!("../packages.txt");
 const FLUFFSETUP_SUDOERS_PATH: &str = "/etc/sudoers.d/90-fluffsetup-temporary";
@@ -1709,7 +1711,7 @@ pub fn install(
     ));
     installation_operation!(format_drive(
         "parted",
-        &["--script", target_disk, "name", "1", "EFI"]
+        &["--script", target_disk, "name", "1", BOOT_LABEL]
     ));
     installation_operation!(format_drive(
         "parted",
@@ -1731,7 +1733,10 @@ pub fn install(
     installation_operation!(format_drive("wipefs", &["-a", &boot_part]));
     installation_operation!(format_drive("wipefs", &["-a", &root_part]));
     report(&mut callback, 14, 0, 0, "Formatting drive...");
-    installation_operation!(format_drive("mkfs.fat", &["-F32", "-n", "EFI", &boot_part]));
+    installation_operation!(format_drive(
+        "mkfs.fat",
+        &["-F32", "-n", BOOT_LABEL, &boot_part]
+    ));
     let root_part = if let Some(volume) = &mut volume {
         installation_operation!(volume.format_and_open(&root_part, &encryption))
     } else {
