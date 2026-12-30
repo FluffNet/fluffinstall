@@ -1092,7 +1092,7 @@ ApplicationWindow {
                         }
 
                         Label {
-                            text: "THIS WILL FORMAT THE SELECTED DRIVE, ERASE ALL DATA ON IT, AND INSTALL FLUFF LINUX!\nApps using this drive may be forced to close. Save your work before continuing."
+                            text: "THIS WILL FORMAT THE SELECTED DRIVE, ERASE ALL DATA ON IT, AND INSTALL FLUFF LINUX!"
                             color: "#8c1d18"
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
