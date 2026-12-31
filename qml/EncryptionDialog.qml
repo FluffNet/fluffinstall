@@ -139,7 +139,7 @@ Dialog {
             id: enabledBox
             objectName: "enable"
             text: "Enable Drive encryption (LUKS)"
-            font.bold: true
+            font.weight: Font.Normal
         }
         Label {
             Layout.fillWidth: true
