@@ -279,16 +279,22 @@ Dialog {
             }
         }
         RowLayout {
+            id: actions
+            readonly property int buttonWidth: Math.ceil(Math.max(cancel.implicitWidth, apply.implicitWidth))
             Layout.fillWidth: true
             Layout.topMargin: 8
             Item { Layout.fillWidth: true }
             InstallerButton {
+                id: cancel
+                objectName: "cancel"
+                Layout.preferredWidth: actions.buttonWidth
                 text: "Cancel"
                 icon.name: "dialog-cancel"
                 onClicked: dialog.reject()
             }
             InstallerButton {
                 id: apply
+                Layout.preferredWidth: actions.buttonWidth
                 horizontalPadding: 14
                 objectName: "apply"
                 text: "Apply"
