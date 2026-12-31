@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.flufflinux.installer
@@ -30,55 +31,6 @@ ApplicationWindow {
     property string powerWarning: ""
     property bool installUpdatesRequested: false
     property bool networkConnectionAvailable: false
-
-    // One shared button style keeps every installer action the same size and
-    // contrast while still showing keyboard focus clearly.
-    component InstallerButton: Button {
-        id: installerButton
-        implicitHeight: 44
-        font.pixelSize: 15
-        hoverEnabled: true
-        highlighted: activeFocus
-        palette.buttonText: enabled ? "#202020" : "#777777"
-        palette.highlightedText: enabled ? "#202020" : "#777777"
-        icon.color: enabled ? "#202020" : "#777777"
-
-        Keys.onPressed: function(event) {
-            if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
-                return
-            event.accepted = true
-            if (installerButton.enabled && !event.isAutoRepeat)
-                installerButton.clicked()
-        }
-
-        background: Rectangle {
-            implicitWidth: 80
-            implicitHeight: 44
-            radius: 3
-            border.width: installerButton.activeFocus || installerButton.highlighted ? 2 : 1
-            border.color: installerButton.activeFocus || installerButton.highlighted
-                          ? "#820101"
-                          : installerButton.hovered && installerButton.enabled
-                            ? "#777777" : "#9a9a9a"
-
-            gradient: Gradient {
-                GradientStop {
-                    position: 0
-                    color: !installerButton.enabled ? "#eeeeee"
-                         : installerButton.down ? "#c8c8c8"
-                         : installerButton.hovered ? "#ffffff"
-                         : "#f8f8f8"
-                }
-                GradientStop {
-                    position: 1
-                    color: !installerButton.enabled ? "#d7d7d7"
-                         : installerButton.down ? "#e7e7e7"
-                         : installerButton.hovered ? "#dedede"
-                         : "#d2d2d2"
-                }
-            }
-        }
-    }
 
     // Each installation step chooses its icon, color, and wording from the
     // state reported by the Rust backend.
@@ -133,21 +85,39 @@ ApplicationWindow {
                 }
             }
 
+            // Keep pending steps visible on our light surface with any icon theme.
+            Shape {
+                anchors.centerIn: parent
+                width: 20
+                height: 20
+                visible: stepState === "waiting"
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "#828c98"
+                    strokeWidth: 1.5
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathSvg {
+                        path: "M 10 4 A 7 7 0 1 1 10 18 A 7 7 0 1 1 10 4 Z"
+                            + " M 8.5 1.5 H 11.5 M 10 1.5 V 4 M 15 6 L 16.5 4.5"
+                            + " M 10 7 V 11 L 13 12.5"
+                    }
+                }
+            }
+
             ToolButton {
                 anchors.fill: parent
-                visible: stepState !== "active"
+                visible: stepState !== "active" && stepState !== "waiting"
                 hoverEnabled: false
                 focusPolicy: Qt.NoFocus
                 background: null
                 display: AbstractButton.IconOnly
                 icon.name: stepState === "completed" ? "emblem-success"
                            : stepState === "failed" ? "dialog-error"
-                           : stepState === "cancelled" ? "dialog-cancel"
-                           : "chronometer"
+                           : stepState === "cancelled" ? "dialog-cancel" : ""
                 icon.width: stepState === "failed" ? 34 : 28
                 icon.height: stepState === "failed" ? 34 : 28
                 icon.color: "transparent"
-                opacity: stepState === "waiting" ? 0.4 : 1
             }
         }
 
@@ -177,13 +147,19 @@ ApplicationWindow {
                 fontSizeMode: step === 5 ? Text.HorizontalFit : Text.FixedSize
                 minimumPixelSize: step === 5 ? 9 : 12
                 color: "#65758b"
-                wrapMode: step === 5 ? Text.NoWrap : Text.WordWrap
+                wrapMode: (step === 3 || step === 5) ? Text.NoWrap : Text.WordWrap
                 Layout.fillWidth: true
             }
         }
     }
 
     InstallerBackend { id: backend }
+
+    EncryptionDialog {
+        id: encryption
+        encryptionBackend: backend
+        scale: designSurface.scale
+    }
 
     Component.onCompleted: {
         generatedHostname = backend.generateHostname()
@@ -211,10 +187,11 @@ ApplicationWindow {
             const rows = data.split("\n")
             for (let row of rows) {
                 const fields = row.split("\t")
-                if (fields.length !== 9)
+                if (fields.length !== 10)
                     continue
                 parsed.push({
                     device: fields[0],
+                    portable: fields[9] === "1",
                     model: fields[1],
                     serial: fields[2],
                     size: fields[3],
@@ -380,6 +357,8 @@ ApplicationWindow {
 
     function showPage(nextPage) {
         designSurface.forceActiveFocus(Qt.OtherFocusReason)
+        if (nextPage === 1)
+            encryption.clearSettings()
         page = nextPage
     }
 
@@ -549,7 +528,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: 22
                 anchors.bottomMargin: 16
-                text: "fluffinstall 1.5"
+                text: "fluffinstall 2.0"
                 color: "#202020"
                 font.pixelSize: 11
             }
@@ -1054,24 +1033,41 @@ ApplicationWindow {
                         InstallerButton {
                             id: encryptionOption
                             anchors.fill: parent
-                            text: "Drive encryption"
+                            text: "Drive encryption: " + encryption.statusText
                             implicitHeight: 38
                             font.pixelSize: 14
-                            icon.name: "object-locked"
-                            icon.width: 18
-                            icon.height: 18
-                            enabled: false
+                            Accessible.name: text
+                            contentItem: Row {
+                                spacing: 5
+                                PadlockIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    unlocked: encryption.mode === "off"
+                                    color: encryptionOption.palette.buttonText
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Drive encryption:"
+                                    font: encryptionOption.font
+                                    color: "#202020"
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: encryption.mode === "off" ? "Off" : "On"
+                                    font.pixelSize: encryptionOption.font.pixelSize
+                                    font.bold: true
+                                    color: encryption.mode === "off" ? "#931b1b" : "#07572e"
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: encryption.mode !== "off"
+                                    text: encryption.mode === "tpm" ? "(TPM)" : "(Password)"
+                                    font: encryptionOption.font
+                                    color: "#202020"
+                                }
+                            }
+                            enabled: window.selectedDrive >= 0
+                            onClicked: encryption.configure(window.drives[window.selectedDrive].portable)
                         }
-
-                        MouseArea {
-                            id: encryptionOptionHover
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.NoButton
-                        }
-
-                        ToolTip.visible: encryptionOptionHover.containsMouse
-                        ToolTip.text: "Drive encryption will be available in a future version of FluffInstall."
                     }
                 }
 
@@ -1184,8 +1180,11 @@ ApplicationWindow {
                                 backend.startInstallation(
                                     "/dev/" + drives[selectedDrive].device,
                                     generatedHostname,
-                                    window.installUpdatesRequested
+                                    window.installUpdatesRequested,
+                                    encryption.mode,
+                                    encryption.key
                                 )
+                                encryption.clearSettings()
                             }
                         }
 

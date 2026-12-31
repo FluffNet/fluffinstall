@@ -5,11 +5,15 @@ mod installer;
 mod single_instance;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QUrl};
-use std::ffi::c_void;
+use std::ffi::{c_char, c_int, c_void};
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 
 unsafe extern "C" {
+    fn new_fluffinstall_application(
+        argc: *mut c_int,
+        argv: *mut *mut c_char,
+    ) -> *mut QGuiApplication;
     fn set_fluffinstall_window_icon();
     fn configure_fluffinstall_qml_context(engine: *mut c_void);
 }
@@ -53,7 +57,21 @@ fn main() {
     // The child command reads from a pipe owned by this process. Closing the
     // application closes the pipe and releases the systemd sleep inhibitor.
     let _sleep_inhibitor = inhibit_sleep();
-    let mut app = QGuiApplication::new();
+    // Qt can modify argc and argv and requires both to outlive the application.
+    let mut args: Vec<_> = std::env::args_os()
+        .map(|arg| {
+            let mut bytes = arg.into_encoded_bytes();
+            bytes.push(0);
+            bytes
+        })
+        .collect();
+    let mut argc = args.len() as c_int;
+    let mut argv: Vec<_> = args.iter_mut().map(|arg| arg.as_mut_ptr().cast()).collect();
+    argv.push(std::ptr::null_mut());
+    // The bridge transfers ownership of a QApplication with a virtual destructor.
+    let mut app = unsafe {
+        cxx::UniquePtr::from_raw(new_fluffinstall_application(&mut argc, argv.as_mut_ptr()))
+    };
     let mut engine = QQmlApplicationEngine::new();
 
     // KWin uses this name to match the window with fluffinstall.desktop and

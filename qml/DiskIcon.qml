@@ -5,6 +5,8 @@ Item {
     id: root
     property string mediaType: "hdd"
     property color foreground: "#30343a"
+    readonly property bool usesUsbIcon: mediaType === "usb" || mediaType === "usb_hdd"
+                                       || mediaType === "removable"
     readonly property string themeIconName:
         mediaType === "hdd" ? "drive-harddisk"
         : mediaType === "sd" ? "media-flash-sd-mmc"
@@ -15,11 +17,7 @@ Item {
 
     // Standard drive types use the installed KDE icon theme.
     ToolButton {
-        visible: root.mediaType !== "ssd"
-                 && root.mediaType !== "mmc"
-                 && root.mediaType !== "usb"
-                 && root.mediaType !== "usb_hdd"
-                 && root.mediaType !== "removable"
+        visible: !root.usesUsbIcon && root.mediaType !== "ssd" && root.mediaType !== "mmc"
         anchors.fill: parent
         background: null
         enabled: false
@@ -32,9 +30,7 @@ Item {
 
     // These simple labels stay readable even when a matching theme icon is absent.
     Rectangle {
-        visible: root.mediaType === "ssd"
-                 || root.mediaType === "mmc"
-                 || root.mediaType === "removable"
+        visible: root.mediaType === "ssd" || root.mediaType === "mmc"
         anchors.centerIn: parent
         width: 40
         height: 32
@@ -42,35 +38,17 @@ Item {
         color: "#16191d"
 
         Label {
-            visible: root.mediaType === "ssd" || root.mediaType === "mmc"
             anchors.centerIn: parent
             text: root.mediaType === "ssd" ? "SSD" : "MMC"
             color: "white"
             font.pixelSize: 12
             font.weight: Font.Bold
         }
-
-        Rectangle {
-            visible: root.mediaType === "removable"
-            anchors.centerIn: parent
-            width: 30
-            height: 16
-            radius: 3
-            color: "#820101"
-
-            Label {
-                anchors.centerIn: parent
-                text: "REM"
-                color: "white"
-                font.pixelSize: 9
-                font.weight: Font.Bold
-            }
-        }
     }
 
     // The USB artwork is embedded so it is identical on every live system.
     Item {
-        visible: root.mediaType === "usb" || root.mediaType === "usb_hdd"
+        visible: root.usesUsbIcon
         anchors.centerIn: parent
         width: 48
         height: 48
